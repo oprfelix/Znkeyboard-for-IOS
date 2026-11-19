@@ -1,5 +1,8 @@
 import Foundation
 
+// Word has only immutable String, [String], Int and Bool fields.
+extension Word: @unchecked Sendable {}
+
 /// Scores whole-input readings: ln P of each as a clause, or nil to leave them as decoded.
 public protocol SentenceScorer: AnyObject {
     func score(_ texts: [String]) -> [Float]?
@@ -10,13 +13,35 @@ public final class PinyinEngine {
     public static let alternativesLimit = 20
     public static let englishId = -2
 
-    public struct Candidate {
+    public struct Candidate: Sendable, Equatable {
         public let text: String
         public let consumed: Int
         public let syllables: [String]
         public let parts: [Word]?
         public let spelling: String?
         public let id: Int
+
+        @_spi(Testing) public init(text: String, consumed: Int, syllables: [String], parts: [Word]?, spelling: String?, id: Int) {
+            self.text = text
+            self.consumed = consumed
+            self.syllables = syllables
+            self.parts = parts
+            self.spelling = spelling
+            self.id = id
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            guard lhs.text == rhs.text, lhs.consumed == rhs.consumed, lhs.syllables == rhs.syllables,
+                  lhs.spelling == rhs.spelling, lhs.id == rhs.id else { return false }
+            switch (lhs.parts, rhs.parts) {
+            case (nil, nil): return true
+            case let (a?, b?):
+                return a.elementsEqual(b) {
+                    $0.text == $1.text && $0.syllables == $1.syllables && $0.id == $1.id && $0.trade == $1.trade
+                }
+            default: return false
+            }
+        }
     }
 
     struct Syllable {
@@ -65,34 +90,96 @@ public final class PinyinEngine {
         decoder = SentenceDecoder(lexicon: lexicon)
     }
 
+    struct PreparedCandidates {
+        let base: [Candidate]
+        let whole: Bool
+        let rerank: RerankInput?
+    }
+
+    struct RerankInput: Sendable {
+        let hypotheses: [Hypothesis]
+        let assembly: Assembly
+    }
+
+    struct Hypothesis: Sendable {
+        let candidate: Candidate
+        let cost: Float
+    }
+
+    struct Assembly: Sendable {
+        let length: Int
+        let typed: String
+        let words: [Candidate]
+        let initials: [InitialCandidate]
+        let otherSplits: [Candidate]
+        let whole: Bool
+        let hasLanguageModel: Bool
+    }
+
+    struct InitialCandidate: Sendable {
+        let candidate: Candidate
+        let cost: Float
+    }
+
     public func candidates(_ input: String, before: SentenceDecoder.Context? = nil, taps: SentenceDecoder.Taps? = nil) -> [Candidate] {
-        withOtherSplits(input, rankedCandidates(input, before: before, taps: taps))
+        let prepared = prepareCandidates(input, before: before, taps: taps, allowsRerank: scorer != nil)
+        guard let work = prepared.rerank, mayScore(), let scores = scorer?.score(work.hypotheses.map(\.candidate.text)) else {
+            return prepared.base
+        }
+        return Self.rebuildCandidates(work, scores: scores) ?? prepared.base
     }
 
-    private func rankedCandidates(_ input: String, before: SentenceDecoder.Context?, taps: SentenceDecoder.Taps?) -> [Candidate] {
+    func prepareCandidates(_ input: String, before: SentenceDecoder.Context?, taps: SentenceDecoder.Taps?, allowsRerank: Bool) -> PreparedCandidates {
         let words = wordCandidates(input)
-        let rerank = scorer != nil && lexicon.model != nil
-        let limit = lexicon.model == nil ? 1 : rerank ? max(C.rerankReadings, C.maxSentences) : C.maxSentences
-        let decoded = decoder.decode(input, before: before, limit: limit, taps: taps)
-        let sentences = rerank && decoded.count > 1 ? Array(reranked(decoded).prefix(C.maxSentences)) : decoded
+        let hasModel = lexicon.model != nil
+        let rerank = allowsRerank && hasModel
+        let limit = hasModel ? (rerank ? C.rerankReadings : C.maxSentences) : 1
         let length = input.utf8.count
-        guard let sentence = sentences.first else { return withInitialWords(input, words, before) }
-        let typed = input.replacingOccurrences(of: "'", with: "")
-        let corrected = sentence.spelling.replacingOccurrences(of: " ", with: "") != typed
-        if sentence.parts.count < 2 && !corrected && lexicon.model == nil {
-            return withInitialWords(input, words, before)
+        let hypotheses = decoder.decode(input, before: before, limit: limit, taps: taps).map {
+            Hypothesis(candidate: Self.wholeInput($0, length), cost: $0.cost)
         }
-        let whole = sentences.map { Self.wholeInput($0, length) }
-        return withInitialWords(input, withSentences(whole, words, length), before)
+        let whole = Self.isWholePinyin(input, lexicon)
+        let assembly = Assembly(
+            length: length, typed: input.replacingOccurrences(of: "'", with: ""), words: words,
+            initials: initialCandidates(input, before: before), otherSplits: otherSplitCandidates(input),
+            whole: whole, hasLanguageModel: hasModel
+        )
+        return PreparedCandidates(
+            base: Self.assemble(hypotheses.prefix(C.maxSentences).map(\.candidate), using: assembly),
+            whole: whole, rerank: rerank && hypotheses.count > 1 ? RerankInput(hypotheses: hypotheses, assembly: assembly) : nil
+        )
     }
 
-    /// [sentences] reordered with [scorer]'s ln P, or as they are when it gives none.
-    private func reranked(_ sentences: [SentenceDecoder.Sentence]) -> [SentenceDecoder.Sentence] {
-        guard mayScore(), let scores = scorer?.score(sentences.map(\.text)), scores.count == sentences.count else { return sentences }
-        let value = sentences.indices.map { i in
-            -sentences[i].cost + C.rerankModelWeight * scores[i] + C.rerankCharBonus * Float(sentences[i].text.count)
+    static func rebuildCandidates(_ input: RerankInput, scores: [Float]) -> [Candidate]? {
+        let hypotheses = input.hypotheses
+        guard let ordered = orderHypotheses(costs: hypotheses.map { $0.cost },
+                                            lengths: hypotheses.map { $0.candidate.text.count }, scores: scores) else { return nil }
+        return assemble(ordered.prefix(C.maxSentences).map { hypotheses[$0].candidate }, using: input.assembly)
+    }
+
+    @_spi(Testing) public static func orderHypotheses(costs: [Float], lengths: [Int], scores: [Float]) -> [Int]? {
+        guard scores.count == costs.count, lengths.count == costs.count, scores.allSatisfy({ $0.isFinite }) else { return nil }
+        let value = costs.indices.map { i in
+            -costs[i] + C.rerankModelWeight * scores[i] + C.rerankCharBonus * Float(lengths[i])
         }
-        return sentences.indices.sorted { value[$0] > value[$1] }.map { sentences[$0] }
+        guard value.allSatisfy({ $0.isFinite }) else { return nil }
+        return costs.indices.sorted { value[$0] > value[$1] }
+    }
+
+    private static func assemble(_ sentences: [Candidate], using assembly: Assembly) -> [Candidate] {
+        var ranked = assembly.words
+        if let first = sentences.first {
+            let corrected = first.spelling?.replacingOccurrences(of: " ", with: "") != assembly.typed
+            if (first.parts?.count ?? 0) >= 2 || corrected || assembly.hasLanguageModel {
+                ranked = withSentences(sentences, ranked, assembly.length)
+            }
+        }
+        ranked = withInitialWords(ranked, assembly: assembly)
+        var seen = Set(ranked.map(\.text))
+        let added = assembly.otherSplits.filter { seen.insert($0.text).inserted }
+        if added.isEmpty { return ranked }
+        let at = min(C.otherSplitsAt, ranked.count)
+        return Array(ranked[..<at]) + added + Array(ranked[at...])
     }
 
     /// [composing] read as 9-key: as a whole sentence first, when nothing is locked or separated,
@@ -106,7 +193,7 @@ public final class PinyinEngine {
         let limit = lexicon.model == nil ? 1 : C.maxSentences
         let sentences = decoder.decodeNineKey(parsed.digits, before: before, limit: limit)
         if sentences.isEmpty { return words }
-        return withSentences(sentences.map { Self.wholeInput($0, composing.utf8.count) }, words, composing.utf8.count)
+        return Self.withSentences(sentences.map { Self.wholeInput($0, composing.utf8.count) }, words, composing.utf8.count)
     }
 
     /// Other words that read like [part] of a sentence, best first, to swap it for.
@@ -126,7 +213,7 @@ public final class PinyinEngine {
         Candidate(text: sentence.text, consumed: length, syllables: sentence.parts.flatMap(\.syllables), parts: sentence.parts, spelling: sentence.spelling, id: -1)
     }
 
-    private func withSentences(_ sentences: [Candidate], _ words: [Candidate], _ length: Int) -> [Candidate] {
+    private static func withSentences(_ sentences: [Candidate], _ words: [Candidate], _ length: Int) -> [Candidate] {
         let best = sentences[0]
         let top = words.first
         let listed = top != nil && top!.text == best.text && top!.consumed >= length ? words : [best] + words.filter { $0.text != best.text }
@@ -136,24 +223,31 @@ public final class PinyinEngine {
         return Array(listed[0..<at]) + others + Array(listed[at...])
     }
 
-    private func withInitialWords(_ input: String, _ words: [Candidate], _ before: SentenceDecoder.Context?) -> [Candidate] {
+    private func initialCandidates(_ input: String, before: SentenceDecoder.Context?) -> [InitialCandidate] {
         let length = input.utf8.count
-        if !(2...C.maxInitialsLength).contains(length) || input.contains("'") { return words }
+        guard (2...C.maxInitialsLength).contains(length), !input.contains("'") else { return [] }
         let pieces = input.map { LexiconPiece(String($0), isPrefix: true) }
-        let found = lexicon.matches(pieces, limit: C.initialWordsLimit)
-            .filter { match in !words.contains { $0.text == match.word.text } }
-            .map { ($0, decoder.wordCost($0, after: before)) }
-            .sorted { $0.1 < $1.1 }
-            .map { $0.0.word }
-        if found.isEmpty { return words }
-        let added = found.map { Candidate(text: $0.text, consumed: length, syllables: $0.syllables, parts: nil, spelling: nil, id: $0.id) }
-        if Self.isWholePinyin(input, lexicon) {
+        return lexicon.matches(pieces, limit: C.initialWordsLimit).map { match in
+            let word = match.word
+            return InitialCandidate(
+                candidate: Candidate(text: word.text, consumed: length, syllables: word.syllables, parts: nil, spelling: nil, id: word.id),
+                cost: decoder.wordCost(match, after: before)
+            )
+        }
+    }
+
+    private static func withInitialWords(_ words: [Candidate], assembly: Assembly) -> [Candidate] {
+        let length = assembly.length
+        let added = assembly.initials.filter { entry in !words.contains { $0.text == entry.candidate.text } }
+            .sorted { $0.cost < $1.cost }.map(\.candidate)
+        if added.isEmpty { return words }
+        if assembly.whole {
             let at = words.firstIndex { $0.consumed < length } ?? words.count
             return Array(words[0..<at]) + added + Array(words[at...])
         }
         let lastWord = words.lastIndex { $0.consumed >= length && $0.text.count > 1 } ?? -1
         let at = min(max(C.minBeforeInitials, min(C.maxBeforeInitials, lastWord + 1)), words.count)
-        if length < C.minLettersNearTop || at < 1 || lexicon.model == nil {
+        if length < C.minLettersNearTop || at < 1 || !assembly.hasLanguageModel {
             return Array(words[0..<at]) + added + Array(words[at...])
         }
         return [words[0], added[0]] + Array(words[1..<at]) + Array(added.dropFirst()) + Array(words[at...])
@@ -176,9 +270,9 @@ public final class PinyinEngine {
     /// yue reads as 月 but also as yu e, 余额; xian also as xi an, 西安. A short input that splits
     /// into whole syllables another way gets that reading's best words a few places down, where
     /// they are on the first screen without moving what was first.
-    private func withOtherSplits(_ input: String, _ ranked: [Candidate]) -> [Candidate] {
+    private func otherSplitCandidates(_ input: String) -> [Candidate] {
         let letters = Array(input.utf8)
-        guard letters.count >= 3, letters.count <= C.maxSplitLetters, letters.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { return ranked }
+        guard letters.count >= 3, letters.count <= C.maxSplitLetters, letters.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { return [] }
         let usual = segment(input).map(\.text)
         var splits: [[String]] = []
         var path: [String] = []
@@ -198,18 +292,14 @@ public final class PinyinEngine {
             }
         }
         search(0)
-        if splits.isEmpty { return ranked }
-        var seen = Set(ranked.map(\.text))
         var added: [Candidate] = []
         for split in splits {
             for match in lexicon.matches(split.map { LexiconPiece($0, isPrefix: false) }, limit: C.wordsPerSplit)
-            where match.score >= C.minSplitWordScore && seen.insert(match.word.text).inserted {
+            where match.score >= C.minSplitWordScore {
                 added.append(Candidate(text: match.word.text, consumed: letters.count, syllables: match.word.syllables, parts: nil, spelling: nil, id: match.word.id))
             }
         }
-        if added.isEmpty { return ranked }
-        let at = min(C.otherSplitsAt, ranked.count)
-        return Array(ranked[..<at]) + added + Array(ranked[at...])
+        return added
     }
 
     private func wordCandidates(_ input: String) -> [Candidate] {

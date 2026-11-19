@@ -8,6 +8,7 @@ class CandidateScroller: UIScrollView {
     /// Where a finger came down, and when it left: the row's taps are settled on the first.
     var onTouchDown: ((CGPoint) -> Void)?
     var onTouchUp: (() -> Void)?
+    var onTouchCancel: (() -> Void)?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
@@ -21,7 +22,7 @@ class CandidateScroller: UIScrollView {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
-        onTouchUp?()
+        onTouchCancel?()
     }
 }
 
@@ -37,7 +38,8 @@ final class ToolIconButton: UIButton {
 
 /// The pinyin above and a row of candidates, as on Android.
 final class CandidateBarView: UIView, UIScrollViewDelegate {
-    var onTap: ((Int) -> Void)?
+    var onPress: ((Int) -> ((Bool) -> Void)?)?
+    var onScrollStart: (() -> (() -> Void)?)?
     var onFix: (() -> Void)?
     var onExpand: (() -> Void)?
     var onTranslate: (() -> Void)?
@@ -92,8 +94,18 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         scroller.onTouchDown = { [weak self] point in self?.pressItem(at: point) }
         // The tap is handled as the finger lifts; the shading goes a moment later, so it is seen.
         scroller.onTouchUp = { [weak self] in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { self?.releaseItem() }
+            guard let self else { return }
+            let pressID = self.pressID
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                if self.pressID == pressID {
+                    self.releaseItem()
+                    self.finishPress(picked: false)
+                }
+            }
         }
+        // A successful recognizer can cancel delivery to the view before its action runs.
+        // Keep the captured item through that action; scrolling cancels it explicitly below.
+        scroller.onTouchCancel = scroller.onTouchUp
         fixWidth = fix.widthAnchor.constraint(equalToConstant: 0)
         fixWidth.isActive = true
         // A plain 译 in a thin box, in the text's colour like the ▾ beside it: a blue icon stood out.
@@ -350,6 +362,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         scroller.isHidden = true
         fix.isHidden = true
         setExpand(hidden: true, up: false)
+        cancelCandidateInteraction()
         tools.isHidden = false
         quickTranslate.isHidden = true
         languageChip.setTitle(languageName, for: .normal)
@@ -429,8 +442,14 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     }
     /// The word under the finger as it came down. Candidates are worked out in the background and
     /// can change before the finger lifts; the word the user aimed at is the one they saw.
-    private var pressedText: String?
+    private var completePress: ((Bool) -> Void)?
+    private var finishScroll: (() -> Void)?
+    private var pressID = UUID()
     private var pressedButton: UIButton?
+
+    override var isHidden: Bool {
+        didSet { if isHidden && !oldValue { cancelCandidateInteraction() } }
+    }
 
     private func itemIndex(at x: CGFloat) -> Int? {
         buttons.prefix(placed).firstIndex { $0.frame.minX <= x && x < $0.frame.maxX + 2 }
@@ -438,8 +457,20 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
 
     private func pressItem(at point: CGPoint) {
         releaseItem()
-        guard let index = itemIndex(at: point.x), index < items.count else { return }
-        pressedText = items[index]
+        let previous = completePress
+        completePress = nil
+        pressID = UUID()
+        // Acquire the new protection before releasing a deceleration interrupted by this touch.
+        let replacement = onScrollStart?()
+        let interrupted = finishScroll
+        finishScroll = replacement
+        interrupted?()
+        guard let index = itemIndex(at: point.x), index < items.count else {
+            previous?(false)
+            return
+        }
+        completePress = onPress?(index)
+        previous?(false)
         let button = buttons[index]
         if index != selectedItem {
             button.backgroundColor = KeyboardKeysView.pressedKey.withAlphaComponent(0.55)
@@ -452,15 +483,39 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         pressedButton = nil
     }
 
+    private func finishPress(picked: Bool) {
+        let completion = completePress
+        completePress = nil
+        completion?(picked)
+        if !scroller.isDragging && !scroller.isDecelerating { endScroll() }
+    }
+
+    private func endScroll() {
+        let completion = finishScroll
+        finishScroll = nil
+        completion?()
+    }
+
+    func cancelCandidateInteraction() {
+        releaseItem()
+        finishPress(picked: false)
+        endScroll()
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        pressedText = nil
+        if finishScroll == nil { finishScroll = onScrollStart?() }
+        finishPress(picked: false)
         releaseItem()
     }
 
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { endScroll() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { endScroll() }
+
     @objc private func itemTapped(_ tap: UITapGestureRecognizer) {
-        let aimed = pressedText.flatMap { text in items.firstIndex(of: text) }
-        pressedText = nil
-        if let index = aimed ?? itemIndex(at: tap.location(in: scroller).x) { onTap?(index) }
+        finishPress(picked: true)
     }
 
     @objc private func fixTapped() { onFix?() }

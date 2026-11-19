@@ -33,7 +33,7 @@ public final class KeyboardSession {
         ",": "，", ".": "。", "?": "？", "!": "！", ":": "：", ";": "；", "(": "（", ")": "）",
     ]
 
-    private let engine: PinyinEngine
+    private let decoderState: DecodingState
     private let lexicon: PinyinLexicon
     private let english: EnglishWords?
     public let learner: PinyinLearner
@@ -83,22 +83,53 @@ public final class KeyboardSession {
     private let touchLearner: TypingLearner?
 
     /// One reading of the letters, handed to [decoding].
-    private struct Job {
+    private struct Job: Sendable {
         let id: Int
         let text: String
-        let before: SentenceDecoder.Context?
+        let before: (text: String, id: Int)?
         let taps: SentenceDecoder.Taps
+        let nineKey: Bool
     }
 
     private var taps = PinyinTapBuffer()
     private let decoding: DispatchQueue?
     private var nextJob = 0
-    /// Read on the decoding queue: AI 整句排序 scores only the newest input, and not while the
-    /// main thread waits in [settle].
+    private var latestJob: Job?
+    private var lifecycle = UUID()
+    @_spi(Testing) public var beforeBaseDecode: (@Sendable () -> Void)?
+    /// Shared gate keeps obsolete jobs from preparing extra AI hypotheses during settle.
     private let scoreGate = ScoreGate()
     /// AI 整句排序 is on: candidates show in the decoder's order at once, then in the model's
     /// once typing pauses.
-    private var ranks = false
+    private var model: ModelExecutionCoordinator?
+    private var modelBinding: UUID?
+    private var attached = true
+    private var rankTimer: Timer?
+    private var rankRevision = UUID()
+    private var appliedRevision: UUID?
+    private var frozenResult: RankResult?
+    @_spi(Testing) public var hasDeferredRerank: Bool { frozenResult != nil }
+    private var candidateInteractions = Set<UUID>()
+    private var presentationID = UUID()
+    private var presentedJob: Int?
+
+    public struct SelectionSnapshot {
+        fileprivate let interaction: UUID
+        fileprivate let presentation: UUID
+        fileprivate let binding: UUID?
+        fileprivate let job: Int
+        fileprivate let index: Int
+        fileprivate let candidate: PinyinEngine.Candidate?
+    }
+
+    private struct RankResult {
+        let binding: UUID
+        let revision: UUID
+        let jobID: Int
+        let text: String
+        let whole: Bool
+        let candidates: [PinyinEngine.Candidate]
+    }
     /// How long the engine took per reading, for the app's 性能诊断 page.
     private let decodeTimes = DecodeTimes()
     /// How long typing must pause before AI 整句排序 runs.
@@ -106,15 +137,50 @@ public final class KeyboardSession {
     /// The newest letters whose candidates are not in yet.
     private var waiting: Job?
     private var running: Int?
-    /// Written on [decoding]; read on the main thread once that queue is known to be idle.
-    private var decoded: (id: Int, reading: Reading)?
 
     /// All one reading of the composition gives the keyboard.
-    private struct Reading {
+    private struct Reading: Sendable {
         var found: [PinyinEngine.Candidate]
+        var rerank: PinyinEngine.RerankInput?
         var whole = false
         var display = ""
         var spellings: [String] = []
+    }
+
+    /// The background decode queue owns this state while a read is in flight.
+    /// The session borrows it only after settle has synchronized that queue, or in synchronous mode.
+    private final class DecodingState: @unchecked Sendable {
+        let engine: PinyinEngine
+        let lexicon: PinyinLexicon
+        var decoded: (id: Int, reading: Reading)?
+
+        init(_ lexicon: PinyinLexicon) {
+            self.lexicon = lexicon
+            engine = PinyinEngine(lexicon: lexicon)
+        }
+
+        func read(_ job: Job, allowsRerank: Bool = false) -> Reading {
+            let before = job.before.map { SentenceDecoder.Context(text: $0.text, id: $0.id) }
+            guard job.nineKey else {
+                let prepared = engine.prepareCandidates(job.text, before: before, taps: job.taps, allowsRerank: allowsRerank)
+                return Reading(found: prepared.base, rerank: prepared.rerank, whole: prepared.whole)
+            }
+            let found = engine.nineKeyCandidates(job.text, before: before)
+            return Reading(
+                found: found,
+                display: NineKey.display(job.text, lexicon, top: found.first),
+                spellings: Array(NineKey.spellings(job.text, lexicon).prefix(KeyboardSession.maxSpellings))
+            )
+        }
+
+    }
+
+    /// Carries only a weak reference. It is established by the owner, never reassigned, and
+    /// dereferenced only on the main actor. Workers cannot inspect or mutate the session.
+    private final class SessionDelivery: @unchecked Sendable {
+        private weak var value: KeyboardSession?
+        init(_ session: KeyboardSession) { value = session }
+        @MainActor var session: KeyboardSession? { value }
     }
 
     /// With [decodesInBackground] typing never waits for the engine: letters show at once and the
@@ -126,7 +192,7 @@ public final class KeyboardSession {
         self.learner = learner
         self.english = english
         self.target = target
-        engine = PinyinEngine(lexicon: lexicon)
+        decoderState = DecodingState(lexicon)
         decoding = decodesInBackground ? DispatchQueue(label: "pinyin.decode", qos: .userInteractive) : nil
     }
 
@@ -440,6 +506,59 @@ public final class KeyboardSession {
 
     // MARK: Candidates
 
+    public func beginCandidateInteraction(at index: Int) -> SelectionSnapshot? {
+        guard attached, items.indices.contains(index) else { return nil }
+        let candidate = isComposing && offer == nil && fix == nil ? candidates[safe: index] : nil
+        if candidate != nil, presentedJob != nextJob { return nil }
+        let interaction = beginCandidateScroll()
+        return SelectionSnapshot(interaction: interaction, presentation: presentationID, binding: modelBinding,
+                                 job: nextJob, index: index, candidate: candidate)
+    }
+
+    public func endCandidateInteraction(_ snapshot: SelectionSnapshot) {
+        endCandidateScroll(snapshot.interaction)
+    }
+
+    public func beginCandidateScroll() -> UUID {
+        let interaction = UUID()
+        candidateInteractions.insert(interaction)
+        return interaction
+    }
+
+    public func endCandidateScroll(_ interaction: UUID) {
+        guard candidateInteractions.remove(interaction) != nil else { return }
+        applyFrozenRerank()
+    }
+
+    public func tapCandidate(_ snapshot: SelectionSnapshot) {
+        guard candidateInteractions.contains(snapshot.interaction) else { return }
+        defer { endCandidateInteraction(snapshot) }
+        guard attached, snapshot.binding == modelBinding, snapshot.job == nextJob else { return }
+        if let candidate = snapshot.candidate {
+            guard offer == nil, fix == nil, isComposing, presentedJob == snapshot.job else { return }
+            settle()
+            guard attached, snapshot.binding == modelBinding, snapshot.job == nextJob,
+                  presentedJob == snapshot.job, offer == nil, fix == nil, isComposing else { return }
+            guard let selected = Self.resolveCandidate(candidate, at: snapshot.index,
+                                                       samePresentation: snapshot.presentation == presentationID,
+                                                       in: candidates) else {
+                changed()
+                return
+            }
+            select(selected, byHand: true)
+        } else if snapshot.presentation == presentationID {
+            tapItem(snapshot.index)
+        }
+    }
+
+    @_spi(Testing) public static func resolveCandidate(
+        _ candidate: PinyinEngine.Candidate, at index: Int, samePresentation: Bool,
+        in current: [PinyinEngine.Candidate]
+    ) -> PinyinEngine.Candidate? {
+        if samePresentation, current[safe: index] == candidate { return candidate }
+        return current.lazy.filter { $0 == candidate }.prefix(2).count == 1 ? candidate : nil
+    }
+
     /// A tap on the row at [index], whatever it lists now.
     public func tapItem(_ index: Int) {
         settle()
@@ -497,7 +616,7 @@ public final class KeyboardSession {
     }
 
     public func toggleExpanded() {
-        settle()
+        settle(revokingRerank: waiting != nil || offer != nil || fix != nil)
         if offerStays {
             closeOffer()
             changed()
@@ -505,6 +624,7 @@ public final class KeyboardSession {
         }
         expanded.toggle()
         changed()
+        applyFrozenRerank()
     }
 
     /// The 改词 button, which also reads 取消 and 完成.
@@ -574,7 +694,7 @@ public final class KeyboardSession {
         guard let sentence = candidates.first else { return }
         if current.part < 0 {
             guard let part = parts[safe: index] else { return }
-            let options = engine.alternatives(part)
+            let options = decoderState.engine.alternatives(part)
             if options.isEmpty {
                 showHint("这个词没有其他读法相同的词。")
                 return
@@ -582,7 +702,7 @@ public final class KeyboardSession {
             fix = Fix(part: index, options: options)
         } else {
             guard let word = current.options[safe: index] else { return }
-            let fixed = engine.withPart(sentence, current.part, word)
+            let fixed = decoderState.engine.withPart(sentence, current.part, word)
             candidates = [fixed] + candidates.dropFirst().filter { $0.text != fixed.text }
             fixedSentence = fixed
             fix = nil
@@ -608,6 +728,7 @@ public final class KeyboardSession {
     }
 
     private func update(_ text: String, tap: [Float]? = nil, sample: TypingLearner.Sample? = nil) {
+        invalidateRerank()
         taps.follow(composing, text, tap: tap, token: sample)
         fix = nil
         fixedSentence = nil
@@ -631,9 +752,11 @@ public final class KeyboardSession {
             predictions = []
             nextJob += 1
             scoreGate.set(latest: nextJob)
-            let job = Job(id: nextJob, text: text, before: learner.context ?? fieldContext, taps: taps.snapshot)
+            let before = (learner.context ?? fieldContext).map { (text: $0.text, id: $0.id) }
+            let job = Job(id: nextJob, text: text, before: before, taps: taps.snapshot, nineKey: nineKey)
+            latestJob = job
             if decoding == nil {
-                show(read(job))
+                show(decoderState.read(job), jobID: job.id)
                 changed()
                 return
             }
@@ -645,77 +768,143 @@ public final class KeyboardSession {
         changed()
     }
 
-    /// AI 整句排序: [scorer] reorders sentence readings from the next keystroke on. It is set on
-    /// the decoding queue, where the engine runs.
-    public func setSentenceScorer(_ scorer: SentenceScorer?) {
-        ranks = scorer != nil
-        if let decoding {
-            decoding.async { [engine] in engine.scorer = scorer }
-        } else {
-            engine.scorer = scorer
+    /// The shared model remains owned by the coordinator, never by the decode queue.
+    public func bindModel(_ coordinator: ModelExecutionCoordinator, binding: UUID) {
+        invalidateRerank()
+        model = coordinator
+        modelBinding = binding
+    }
+
+    /// A detached value snapshot, taken after basic decoding is settled.
+    public func learningSnapshot() -> Data {
+        settle()
+        return learner.data.encode()
+    }
+
+    public func attach(target: TextTarget, onChange: @escaping () -> Void) {
+        attached = true
+        self.target = target
+        self.onChange = onChange
+        if !composing.isEmpty, presentedJob != nextJob, let job = latestJob {
+            waiting = job
+            if running == nil { start(job) }
         }
+    }
+
+    public func detach() {
+        invalidateRerank()
+        attached = false
+        lifecycle = UUID()
+        target = nil
+        onChange = nil
+        modelBinding = nil
+        model = nil
+        waiting = nil
+        candidateInteractions.removeAll()
+        presentationID = UUID()
+    }
+
+    public func invalidateRerank() {
+        rankTimer?.invalidate()
+        rankTimer = nil
+        rankRevision = UUID()
+        frozenResult = nil
+        if let modelBinding { model?.invalidate(modelBinding) }
     }
 
     private func start(_ job: Job) {
         running = job.id
-        // In the background the model never holds candidates up: they come in the decoder's order.
-        let ranked = !ranks
-        decoding?.async { [self] in
+        let revision = rankRevision
+        let lifetime = lifecycle
+        let beforeDecode = beforeBaseDecode
+        let allowsRerank = modelBinding.map { model?.isReady($0) == true } ?? false
+        let receiver = SessionDelivery(self)
+        decoding?.async { [decoderState, scoreGate, decodeTimes] in
+            beforeDecode?()
             let started = CFAbsoluteTimeGetCurrent()
-            let reading = read(job, ranked: ranked)
+            let reading = decoderState.read(job, allowsRerank: allowsRerank && scoreGate.allows(job.id))
             decodeTimes.add((CFAbsoluteTimeGetCurrent() - started) * 1000)
-            decoded = (job.id, reading)
-            DispatchQueue.main.async { [self] in finished(job.id, reading) }
+            decoderState.decoded = (job.id, reading)
+            DispatchQueue.main.async { receiver.session?.finished(job.id, lifetime: lifetime, revision: revision, reading) }
         }
     }
 
-    /// Once typing pauses on [job], AI 整句排序 reads it again in the model's order; nothing is
-    /// shown if another letter came, or a commit is waiting, by then.
-    private func rankLater(_ job: Job) {
-        guard ranks, !nineKey, let decoding else { return }
-        decoding.asyncAfter(deadline: .now() + Self.rankPause) { [self] in
-            guard scoreGate.allows(job.id) else { return }
-            let reading = read(job, ranked: true)
-            DispatchQueue.main.async { [self] in
-                guard nextJob == job.id, running == nil, waiting == nil, composing == job.text, scoreGate.allows(job.id) else { return }
-                decoded = nil
-                show(reading)
-                changed()
+    @MainActor private func rankLater(_ job: Job, revision: UUID, input: PinyinEngine.RerankInput) {
+        guard let binding = modelBinding, let model,
+              isCurrentRerank(binding: binding, revision: revision, jobID: job.id, text: job.text) else { return }
+        let id = job.id
+        let text = job.text
+        rankTimer?.invalidate()
+        let receiver = SessionDelivery(self)
+        let timer = Timer(timeInterval: Self.rankPause, repeats: false) { [weak model] _ in
+            MainActor.assumeIsolated {
+                guard let session = receiver.session, let model,
+                      session.isCurrentRerank(binding: binding, revision: revision, jobID: id, text: text) else { return }
+                session.rankTimer = nil
+                model.submit(binding: binding, texts: input.hypotheses.map { $0.candidate.text },
+                             assemble: { PinyinEngine.rebuildCandidates(input, scores: $0) },
+                             deliver: { candidates in
+                    receiver.session?.applyRerank(RankResult(binding: binding, revision: revision, jobID: id,
+                                                 text: text, whole: input.assembly.whole, candidates: candidates))
+                })
             }
         }
+        rankTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func isCurrentRerank(binding: UUID, revision: UUID, jobID: Int, text: String) -> Bool {
+        attached && modelBinding == binding && model?.isReady(binding) == true &&
+            rankRevision == revision && appliedRevision != revision && nextJob == jobID &&
+            running == nil && waiting == nil && composing == text && !composing.isEmpty &&
+            !nineKey && fix == nil && fixedSentence == nil && offer == nil && scoreGate.allows(jobID)
+    }
+
+    private func applyRerank(_ result: RankResult) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard isCurrentRerank(binding: result.binding, revision: result.revision, jobID: result.jobID, text: result.text) else { return }
+        guard !expanded, candidateInteractions.isEmpty else {
+            frozenResult = result
+            return
+        }
+        appliedRevision = result.revision
+        let merged = english?.merge(composing, result.candidates, whole: result.whole) ?? result.candidates
+        guard candidates != merged else { return }
+        candidates = merged
+        changed()
+    }
+
+    private func applyFrozenRerank() {
+        guard !expanded, candidateInteractions.isEmpty, let result = frozenResult else { return }
+        frozenResult = nil
+        applyRerank(result)
     }
 
     /// Per-reading engine times since the last call: (readings, total ms, slowest ms).
     public func takeDecodeTimes() -> (count: Int, millis: Double, max: Double) { decodeTimes.take() }
 
-    private func read(_ job: Job, ranked: Bool = true) -> Reading {
-        engine.mayScore = ranked ? { [scoreGate] in scoreGate.allows(job.id) } : { false }
-        guard nineKey else {
-            return Reading(found: engine.candidates(job.text, before: job.before, taps: job.taps), whole: PinyinEngine.isWholePinyin(job.text, lexicon))
-        }
-        let found = engine.nineKeyCandidates(job.text, before: job.before)
-        return Reading(
-            found: found,
-            display: NineKey.display(job.text, lexicon, top: found.first),
-            spellings: Array(NineKey.spellings(job.text, lexicon).prefix(Self.maxSpellings))
-        )
-    }
-
-    private func finished(_ id: Int, _ reading: Reading) {
+    @MainActor private func finished(_ id: Int, lifetime: UUID, revision: UUID, _ reading: Reading) {
         guard running == id else { return }
         running = nil
-        guard let job = waiting else { return }
+        decoderState.decoded = nil
+        guard attached, let job = waiting else { return }
+        guard lifetime == lifecycle else {
+            start(job)
+            return
+        }
         if job.id == id {
             waiting = nil
-            show(reading)
+            show(reading, jobID: job.id)
             changed()
-            rankLater(job)
+            if let input = reading.rerank { rankLater(job, revision: revision, input: input) }
         } else {
             start(job)
         }
     }
 
-    private func show(_ reading: Reading) {
+    private func show(_ reading: Reading, jobID: Int) {
+        presentedJob = jobID
+        presentationID = UUID()
         guard nineKey else {
             candidates = english?.merge(composing, reading.found, whole: reading.whole) ?? reading.found
             return
@@ -728,24 +917,33 @@ public final class KeyboardSession {
 
     /// Waits for the engine and brings the candidates up to the letters typed, so what follows
     /// sees the right ones and has the engine, lexicon and learner to itself.
-    public func settle() {
+    public func settle() { settle(revokingRerank: true) }
+
+    private func settle(revokingRerank: Bool) {
+        if revokingRerank { invalidateRerank() }
         // A commit is waiting: the model's reordering isn't worth the wait.
         scoreGate.set(settling: true)
         defer { scoreGate.set(settling: false) }
         if running != nil { decoding?.sync {} }
         running = nil
+        let done = decoderState.decoded
+        decoderState.decoded = nil
         guard let job = waiting else { return }
         waiting = nil
-        if let done = decoded, done.id == job.id {
-            show(done.reading)
+        if let done, done.id == job.id {
+            show(done.reading, jobID: job.id)
         } else {
-            show(read(job))
+            show(decoderState.read(job), jobID: job.id)
         }
     }
 
     private func select(_ index: Int, byHand: Bool) {
         settle()
         guard let candidate = candidates[safe: index] else { return }
+        select(candidate, byHand: byHand)
+    }
+
+    private func select(_ candidate: PinyinEngine.Candidate, byHand: Bool) {
         let learnedByHand = byHand || candidate.text == fixedSentence?.text
         fix = nil
         editCaret = nil
@@ -824,7 +1022,10 @@ public final class KeyboardSession {
         return Self.punctuation[character]
     }
 
-    private func changed() { onChange?() }
+    private func changed() {
+        presentationID = UUID()
+        onChange?()
+    }
 }
 
 extension Array {

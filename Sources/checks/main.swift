@@ -1,5 +1,5 @@
 import Foundation
-import PinyinCore
+@_spi(Testing) import PinyinCore
 
 // Checks that need no network or device: swift run -c release checks <dict.bin> <lm.bin> <bench.tsv> <kotlin --learn cases.tsv>
 var failures = 0
@@ -315,10 +315,542 @@ func sessionChecks(_ args: [String]) {
     check("backspace deletes in the field", { field.text = "你好"; session.backspace(); return field.text == "你" }(), field.text)
 }
 
+
+/// A deterministic substitute for the optional whole-sentence model.
+final class FixedScorer: SentenceScorer {
+    let scores: [Float]
+    private(set) var inputs: [[String]] = []
+    init(_ scores: [Float]) { self.scores = scores }
+    func score(_ texts: [String]) -> [Float]? {
+        inputs.append(texts)
+        return scores
+    }
+}
+
+func candidateRecord(_ c: PinyinEngine.Candidate) -> [String: Any] {
+    [
+        "text": c.text, "consumed": c.consumed, "syllables": c.syllables,
+        "spelling": c.spelling as Any? ?? NSNull(), "id": c.id,
+        "parts": c.parts.map { parts in
+            parts.map { ["text": $0.text, "syllables": $0.syllables, "id": $0.id, "trade": $0.trade] as [String: Any] }
+        } as Any? ?? NSNull()
+    ]
+}
+
+func candidateGoldens(_ args: [String]) {
+    guard let path = ProcessInfo.processInfo.environment["ZN_STAGE1_GOLDEN"] else { return }
+    let dict = MappedDictionary(path: args[1])!
+    let model = LanguageModel(path: args[2])!
+    var records: [String: Any] = [:]
+    let lexicon = PinyinLexicon(dictionary: dict, model: model)
+    let engine = PinyinEngine(lexicon: lexicon)
+    let decoder = SentenceDecoder(lexicon: lexicon)
+    let lateInput = "simananzhui"
+    let inputs = ["nihao", "js", "jjfa", "yue", "xian", "xi'an", "wogenniyikuaichifan", "zheshiyigehenhaodefangfa", lateInput]
+    for input in inputs {
+        for context in [nil, SentenceDecoder.Context(text: "这项", id: -1)] {
+            engine.scorer = nil
+            let key = input + (context == nil ? "" : "/context")
+            records[key + "/basic"] = engine.candidates(input, before: context).map(candidateRecord)
+            let hypotheses = decoder.decode(input, before: context, limit: 8)
+            engine.mayScore = { false }
+            engine.scorer = FixedScorer([])
+            records[key + "/AI-base"] = engine.candidates(input, before: context).map(candidateRecord)
+            engine.mayScore = { true }
+            for index in [6, 7] where hypotheses.indices.contains(index) {
+                let scores = hypotheses.indices.map { $0 == index ? Float(0) : Float(-10000) }
+                let scorer = FixedScorer(scores)
+                engine.scorer = scorer
+                let final = engine.candidates(input, before: context)
+                check("hypothesis \(index + 1) promoted for \(key)",
+                      scorer.inputs == [hypotheses.map(\.text)] && final.first?.text == hypotheses[index].text)
+                records[key + "/promote-\(index + 1)"] = ["candidates": final.map(candidateRecord), "inputs": scorer.inputs, "scores": scores]
+            }
+            if hypotheses.count > 1 {
+                let scorer = FixedScorer(hypotheses.indices.map { $0.isMultiple(of: 2) ? 0 : -0.0 })
+                engine.scorer = scorer
+                records[key + "/zero"] = engine.candidates(input, before: context).map(candidateRecord)
+            }
+        }
+    }
+    check("golden contains both late promotions",
+          records.keys.contains { $0.hasSuffix("/promote-7") } && records.keys.contains { $0.hasSuffix("/promote-8") })
+    do {
+        engine.scorer = FixedScorer([])
+        engine.mayScore = { false }
+        let base = engine.candidates(lateInput)
+        engine.mayScore = { true }
+        for scores: [Float] in [[0], [.nan] + Array(repeating: 0, count: 7), [.infinity] + Array(repeating: 0, count: 7)] {
+            engine.scorer = FixedScorer(scores)
+            check("invalid score batch preserves complete base", engine.candidates(lateInput) == base)
+        }
+    }
+    records["no-language-model"] = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: nil)).candidates("nihao").map(candidateRecord)
+    records["nine-key"] = engine.nineKeyCandidates("64426").map(candidateRecord)
+    let sessionLexicon = PinyinLexicon(dictionary: dict, model: model)
+    let learner = PinyinLearner(data: PinyinUserData(), lexicon: sessionLexicon)
+    let field = FakeField()
+    let english = EnglishWords(words: try! String(contentsOfFile: "Sources/PinyinCore/Resources/english.txt", encoding: .utf8))
+    let session = KeyboardSession(lexicon: sessionLexicon, learner: learner, english: english, target: field)
+    for input in ["nihao", "hello", "wogenniyikuaichifan"] {
+        input.forEach { session.type($0) }
+        records[input + "/session"] = session.candidates.map(candidateRecord)
+        session.space()
+        records[input + "/space"] = field.text
+    }
+    records["learning"] = learner.data.encode().base64EncodedString()
+    let url = URL(fileURLWithPath: path)
+    let expected = try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    func comparable(_ value: Any?, key: String) -> Data? {
+        guard let value else { return nil }
+        if key == "learning", let encoded = value as? String, let bytes = Data(base64Encoded: encoded) {
+            // PinyinUserData encodes dictionary entries in unspecified order.
+            let lines = String(decoding: bytes, as: UTF8.self).split(separator: "\n").sorted()
+            return Data(lines.joined(separator: "\n").utf8)
+        }
+        return try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
+    }
+    let changed = Set(expected.keys).union(records.keys).sorted().filter {
+        comparable(expected[$0], key: $0) != comparable(records[$0], key: $0)
+    }
+    check("full candidate metadata and learning match Build 35", changed.isEmpty, changed)
+}
+
+
+final class GatedScorer: SentenceScorer, @unchecked Sendable {
+    let release = DispatchSemaphore(value: 0)
+    private let promoteLast: Bool
+    init(promoteLast: Bool = false) { self.promoteLast = promoteLast }
+
+    private let lock = NSLock()
+    private var inputs: [[String]] = []
+    private var active = 0
+    private var maximum = 0
+    var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return inputs }
+    var maxActive: Int { lock.lock(); defer { lock.unlock() }; return maximum }
+    var activeCalls: Int { lock.lock(); defer { lock.unlock() }; return active }
+
+    func score(_ texts: [String]) -> [Float]? {
+        lock.lock()
+        inputs.append(texts)
+        let first = inputs.count == 1
+        active += 1
+        maximum = max(maximum, active)
+        lock.unlock()
+        let released = !first || release.wait(timeout: .now() + 10) == .success
+        lock.lock()
+        active -= 1
+        lock.unlock()
+        guard released else { return nil }
+        return texts.indices.map { promoteLast && $0 != texts.count - 1 ? -10000 : 0 }
+    }
+}
+
+@MainActor func eventually(_ condition: () -> Bool) async -> Bool {
+    let deadline = DispatchTime.now() + .seconds(5)
+    while DispatchTime.now() < deadline {
+        if condition() { return true }
+        try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return condition()
+}
+
+@MainActor func coordinatorChecks() async {
+    let scorer = GatedScorer()
+    let coordinator = ModelExecutionCoordinator(load: { _, _ in scorer })
+    let demand = ModelExecutionCoordinator.ModelDemand.enabled(modelPath: "fake", vocabPath: "fake")
+    let old = coordinator.bind()
+    coordinator.setModelDemand(demand, binding: old)
+    let firstReady = await eventually { coordinator.isReady(old) }
+    check("coordinator loads the scorer", firstReady)
+    guard firstReady else { return }
+    var delivered: [String] = []
+    func submit(_ key: String, binding: UUID) {
+        coordinator.submit(binding: binding, texts: [key], assemble: { _ in [] }, deliver: { _ in delivered.append(key) })
+    }
+    submit("A", binding: old)
+    let started = await eventually { scorer.calls == [["A"]] }
+    check("coordinator A reaches the gate", started)
+    guard started else { scorer.release.signal(); return }
+    for i in 0..<1000 { submit("B-\(i)", binding: old) }
+    submit("C", binding: old)
+    scorer.release.signal()
+    let receivedC = await eventually { delivered == ["C"] }
+    check("submit-before-finish replaces pending and suppresses A", receivedC && scorer.calls == [["A"], ["C"]])
+    let idle = await eventually { coordinator.workerIdle }
+    submit("D", binding: old)
+    let receivedD = await eventually { delivered == ["C", "D"] }
+    check("submit-after-finish wakes an idle worker", idle && receivedD)
+    let next = coordinator.bind()
+    coordinator.unbind(old)
+    coordinator.setModelDemand(demand, binding: next)
+    let rebound = await eventually { coordinator.isReady(next) }
+    submit("old", binding: old)
+    submit("new", binding: next)
+    let receivedNew = await eventually { delivered.last == "new" }
+    check("old unbind and submission do not affect new binding",
+          rebound && receivedNew && !scorer.calls.contains(["old"]) && scorer.maxActive == 1)
+    coordinator.unbind(next)
+}
+
+
+@MainActor func sessionIsolationChecks(_ args: [String]) async {
+    guard args.count > 2 else { return }
+    let dict = MappedDictionary(path: args[1])!
+    let lm = LanguageModel(path: args[2])!
+    let scorer = GatedScorer()
+    let coordinator = ModelExecutionCoordinator(load: { _, _ in scorer })
+    let binding = coordinator.bind()
+    coordinator.setModelDemand(.enabled(modelPath: "fake", vocabPath: "fake"), binding: binding)
+    let ready = await eventually { coordinator.isReady(binding) }
+    check("integration scorer ready", ready)
+    guard ready else { return }
+
+    let lexicon = PinyinLexicon(dictionary: dict, model: lm)
+    let learner = PinyinLearner(data: PinyinUserData(), lexicon: lexicon)
+    let field = FakeField()
+    let session = KeyboardSession(lexicon: lexicon, learner: learner, english: nil, target: field, decodesInBackground: true)
+    session.bindModel(coordinator, binding: binding)
+    var deliveries = 0
+    session.onChange = { deliveries += 1 }
+    "simananzhui".forEach { session.type($0) }
+    let aStarted = await eventually { scorer.activeCalls == 1 && scorer.calls.count == 1 }
+    check("A entered and remains blocked", aStarted)
+    guard aStarted else { scorer.release.signal(); coordinator.unbind(binding); return }
+    print("isolation A blocked")
+    let previous = deliveries
+    session.type("a")
+    session.type("n")
+    print("isolation B/C typed")
+    let cDelivered = await eventually { deliveries > previous && session.composing == "simananzhuian" }
+    let compare = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: lm))
+    compare.scorer = FixedScorer([])
+    compare.mayScore = { false }
+    check("C base delivered while A blocked", cDelivered && scorer.activeCalls == 1 &&
+          session.candidates == compare.candidates("simananzhuian"))
+    print("isolation C delivered; A active=\(scorer.activeCalls)")
+    session.type("a")
+    session.settle()
+    let settled = session.candidates == compare.candidates("simananzhuiana")
+    check("settle returns while A blocked", settled && scorer.activeCalls == 1)
+    print("isolation settle returned; A active=\(scorer.activeCalls)")
+    let snapshot = session.candidates
+    let changes = deliveries
+    scorer.release.signal()
+    print("isolation released A")
+    let aReturned = await eventually { scorer.activeCalls == 0 }
+    check("late A cannot replace current candidates", aReturned && session.candidates == snapshot && deliveries == changes)
+
+    session.type("n")
+    let oldMarked = field.marked
+    session.detach()
+    session.settle()
+    let detachedChanges = deliveries
+    session.type("a")
+    session.settle()
+    check("detached Session cannot write target or render", field.marked == oldMarked && deliveries == detachedChanges)
+    coordinator.unbind(binding)
+}
+
+
+@MainActor func candidateInteractionChecks(_ args: [String]) async {
+    guard args.count > 2 else { return }
+    let dict = MappedDictionary(path: args[1])!
+    let lm = LanguageModel(path: args[2])!
+    for interaction in ["press", "scroll", "grid", "stale press", "default base", "default AI"] {
+        let scorer = GatedScorer(promoteLast: true)
+        let coordinator = ModelExecutionCoordinator(load: { _, _ in scorer })
+        let binding = coordinator.bind()
+        coordinator.setModelDemand(.enabled(modelPath: "fake", vocabPath: "fake"), binding: binding)
+        let ready = await eventually { coordinator.isReady(binding) }
+        check("model ready for \(interaction)", ready)
+        guard ready else { continue }
+        let lexicon = PinyinLexicon(dictionary: dict, model: lm)
+        let learner = PinyinLearner(data: PinyinUserData(), lexicon: lexicon)
+        let field = FakeField()
+        let session = KeyboardSession(lexicon: lexicon, learner: learner, english: nil, target: field, decodesInBackground: true)
+        session.bindModel(coordinator, binding: binding)
+        "simananzhui".forEach { session.type($0) }
+        let started = await eventually { scorer.activeCalls == 1 }
+        guard started, let first = session.candidates.first else {
+            check("base available for \(interaction)", false)
+            scorer.release.signal()
+            coordinator.unbind(binding)
+            continue
+        }
+        let base = session.candidates
+        let scoringWinner = scorer.calls.first?.last
+        check("fixture has different base and AI winners", scoringWinner != first.text)
+        switch interaction {
+        case "press":
+            guard let pick = session.beginCandidateInteraction(at: 0) else {
+                check("candidate identity captured", false)
+                scorer.release.signal()
+                continue
+            }
+            scorer.release.signal()
+            let deferred = await eventually { session.hasDeferredRerank }
+            check("press holds AI publication at the original candidate", deferred && session.candidates == base)
+            session.tapCandidate(pick)
+            let clock = learner.data.clock
+            session.tapCandidate(pick)
+            check("captured candidate and original learning commit once",
+                  field.text == first.text && clock > 0 && learner.data.clock == clock)
+        case "scroll", "grid":
+            let scroll = interaction == "scroll" ? session.beginCandidateScroll() : nil
+            if scroll == nil { session.toggleExpanded() }
+            scorer.release.signal()
+            let deferred = await eventually { session.hasDeferredRerank }
+            check("\(interaction) freezes AI publication", deferred && session.candidates == base)
+            if let scroll { session.endCandidateScroll(scroll) } else { session.toggleExpanded() }
+            check("\(interaction) releases the current AI result", session.candidates.first?.text == scoringWinner)
+        case "stale press":
+            let pick = session.beginCandidateInteraction(at: 0)
+            session.type("a")
+            session.settle()
+            if let pick { session.tapCandidate(pick) }
+            check("new input rejects touched stale candidate without learning",
+                  pick != nil && field.text.isEmpty && learner.data.clock == 0)
+            scorer.release.signal()
+        case "default base":
+            session.space()
+            check("default space commits base before A exits", field.text == first.text && scorer.activeCalls == 1)
+            scorer.release.signal()
+        default:
+            scorer.release.signal()
+            let applied = await eventually { session.candidates.first?.text == scoringWinner }
+            session.space()
+            check("default space commits applied AI winner", applied && field.text == scoringWinner)
+        }
+        session.detach()
+        coordinator.unbind(binding)
+    }
+}
+
+
+@MainActor func lateLoadChecks() async {
+    let started = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let current = GatedScorer()
+    current.release.signal()
+    let coordinator = ModelExecutionCoordinator(load: { path, _ in
+        if path == "obsolete" {
+            started.signal()
+            _ = release.wait(timeout: .now() + 5)
+            return FixedScorer([-10000])
+        }
+        return current
+    })
+    let old = coordinator.bind()
+    coordinator.setModelDemand(.enabled(modelPath: "obsolete", vocabPath: "fake"), binding: old)
+    let loading = await eventually { started.wait(timeout: .now()) == .success }
+    let next = coordinator.bind()
+    coordinator.setModelDemand(.enabled(modelPath: "current", vocabPath: "fake"), binding: next)
+    coordinator.setModelDemand(.disabled, binding: old)
+    coordinator.unbind(old)
+    release.signal()
+    let ready = await eventually { coordinator.isReady(next) }
+    var delivered = false
+    coordinator.submit(binding: next, texts: ["new"], assemble: { scores in scores == [0] ? [] : nil }, deliver: { _ in delivered = true })
+    let applied = await eventually { delivered }
+    check("late load is retired and newest configuration serves pending work",
+          loading && ready && applied && !coordinator.isReady(old) && current.calls == [["new"]])
+    coordinator.unbind(next)
+}
+
+func waitForMailbox(_ coordinator: ModelExecutionCoordinator) -> Bool {
+    let deadline = DispatchTime.now() + .seconds(3)
+    while !coordinator.hasPendingDelivery && DispatchTime.now() < deadline {
+        Thread.sleep(forTimeInterval: 0.001)
+    }
+    return coordinator.hasPendingDelivery
+}
+
+@MainActor func completedResultRevocationChecks(_ args: [String]) async {
+    guard args.count > 2 else { return }
+    let dict = MappedDictionary(path: args[1])!
+    let lm = LanguageModel(path: args[2])!
+    for action in ["input", "commit", "clear", "field reset", "fix", "layout", "disabled", "thermal", "replacement", "hidden"] {
+        let scorer = GatedScorer(promoteLast: true)
+        let coordinator = ModelExecutionCoordinator(load: { _, _ in scorer })
+        let binding = coordinator.bind()
+        coordinator.setModelDemand(.enabled(modelPath: "fake", vocabPath: "fake"), binding: binding)
+        let ready = await eventually { coordinator.isReady(binding) }
+        guard ready else { check("scorer ready for \(action)", false); continue }
+        let lexicon = PinyinLexicon(dictionary: dict, model: lm)
+        let field = FakeField()
+        let session = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                      english: nil, target: field, decodesInBackground: true)
+        session.bindModel(coordinator, binding: binding)
+        var renders = 0
+        session.onChange = { renders += 1 }
+        "simananzhui".forEach { session.type($0) }
+        let entered = await eventually { scorer.activeCalls == 1 }
+        scorer.release.signal()
+        // Hold main synchronously until the worker has published its mailbox entry.
+        let published = waitForMailbox(coordinator)
+        switch action {
+        case "input": session.type("a"); session.settle()
+        case "commit": session.space()
+        case "clear": session.discardComposition()
+        case "field reset": session.fieldChanged()
+        case "fix": session.tapFix()
+        case "layout": session.nineKey = true
+        case "disabled": coordinator.setModelDemand(.disabled, binding: binding); session.invalidateRerank()
+        case "thermal": coordinator.setModelDemand(.paused, binding: binding); session.invalidateRerank()
+        case "replacement": _ = coordinator.bind(); session.detach()
+        default: session.detach(); coordinator.unbind(binding)
+        }
+        let snapshot = session.candidates
+        let count = renders
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        check("\(action) revokes completed but not yet applied result",
+              entered && published && !coordinator.hasPendingDelivery && session.candidates == snapshot && renders == count)
+        session.detach()
+        coordinator.unbind(binding)
+    }
+}
+
+func rankNumericBoundaryChecks() {
+    check("equal mixed scores, including signed zeros, preserve original order",
+          PinyinEngine.orderHypotheses(costs: [3, 3, 6], lengths: [1, 1, 2], scores: [0, -0.0, 0]) == [0, 1, 2])
+    check("finite component overflow rejects the entire rank result",
+          PinyinEngine.orderHypotheses(costs: [-.greatestFiniteMagnitude, 0], lengths: [1, 1],
+                                       scores: [.greatestFiniteMagnitude, 0]) == nil)
+}
+
+func candidateIdentityChecks() {
+    let partial = PinyinEngine.Candidate(text: "行", consumed: 2, syllables: ["hang"], parts: nil, spelling: "hang", id: 7)
+    let whole = PinyinEngine.Candidate(text: "行", consumed: 4, syllables: ["xing"], parts: nil, spelling: "xing", id: 7)
+    check("same text does not hide different consumption or spelling",
+          KeyboardSession.resolveCandidate(partial, at: 0, samePresentation: false, in: [whole, partial]) == partial)
+    check("settle removing original candidate does not select same text",
+          KeyboardSession.resolveCandidate(partial, at: 0, samePresentation: false, in: [whole]) == nil)
+    check("duplicate values need their original presentation and slot",
+          KeyboardSession.resolveCandidate(partial, at: 1, samePresentation: true, in: [partial, partial]) == partial &&
+          KeyboardSession.resolveCandidate(partial, at: 1, samePresentation: false, in: [partial, partial]) == nil)
+}
+
+
+final class BaseDecodeGate: @unchecked Sendable {
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var first = true
+    func wait() {
+        lock.lock()
+        let block = first
+        first = false
+        lock.unlock()
+        if block {
+            entered.signal()
+            _ = release.wait(timeout: .now() + 10)
+        }
+    }
+}
+
+@MainActor func reattachChecks(_ args: [String]) async {
+    guard args.count > 2 else { return }
+    for finishBeforeAttach in [false, true] {
+        for newInput in [false, true] {
+            let dict = MappedDictionary(path: args[1])!
+            let model = LanguageModel(path: args[2])!
+            let lexicon = PinyinLexicon(dictionary: dict, model: model)
+            let old = FakeField()
+            let next = FakeField()
+            let session = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                          english: nil, target: old, decodesInBackground: true)
+            let gate = BaseDecodeGate()
+            session.beforeBaseDecode = { gate.wait() }
+            var oldChanges = 0
+            var newChanges = 0
+            session.onChange = { oldChanges += 1 }
+            "nihao".forEach { session.type($0) }
+            let entered = await eventually { gate.entered.wait(timeout: .now()) == .success }
+            session.detach()
+            if finishBeforeAttach {
+                gate.release.signal()
+                // Wait for the actual basic queue without permitting detached target writes.
+                session.settle()
+                await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+            }
+            let oldMarked = old.marked
+            session.attach(target: next) { newChanges += 1 }
+            if newInput { session.type("m") }
+            if !finishBeforeAttach { gate.release.signal() }
+            let delivered = await eventually { newChanges == 1 }
+            let input = newInput ? "nihaom" : "nihao"
+            let expected = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: model)).candidates(input)
+            check("reattach before=\(finishBeforeAttach) input=\(newInput) restores current base once",
+                  entered && delivered && session.composing == input && session.candidates == expected &&
+                  oldChanges == 0 && old.marked == oldMarked && next.text.isEmpty)
+            let count = newChanges
+            session.attach(target: next) { newChanges += 1 }
+            session.settle()
+            check("valid resumed base does not recompute or learn", newChanges == count && session.learner.data.clock == 0)
+            session.space()
+            check("resumed selection commits once", next.text == expected.first?.text)
+            session.type("n")
+            session.settle()
+            check("subsequent basic decode survives reattach", session.composing == "n" && !session.candidates.isEmpty)
+        }
+    }
+}
+
+@MainActor func learningTransferChecks(_ args: [String]) async {
+    guard args.count > 2 else { return }
+    let dict = MappedDictionary(path: args[1])!
+    let model = LanguageModel(path: args[2])!
+    let lexicon = PinyinLexicon(dictionary: dict, model: model)
+    let learner = PinyinLearner(data: PinyinUserData(), lexicon: lexicon)
+    let original = KeyboardSession(lexicon: lexicon, learner: learner, english: nil, target: FakeField())
+    for _ in 0..<3 {
+        learner.onPick("建设", ["jian", "she"], byHand: true)
+        learner.onCompositionDone()
+        learner.breakChain()
+    }
+    let snapshot = original.learningSnapshot()
+    let queue = DispatchQueue(label: "checks.learning-save")
+    let release = DispatchSemaphore(value: 0)
+    let done = DispatchSemaphore(value: 0)
+    let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+    queue.async { release.wait(); try! Data().write(to: file) }
+    var current = snapshot
+    for _ in 0..<3 {
+        let nextLexicon = PinyinLexicon(dictionary: dict, model: model)
+        let nextLearner = PinyinLearner(data: PinyinUserData.decode(current)!, lexicon: nextLexicon)
+        let field = FakeField()
+        let next = KeyboardSession(lexicon: nextLexicon, learner: nextLearner, english: nil, target: field)
+        "js".forEach { next.type($0) }
+        check("reload immediately inherits unsaved learning", next.candidates.first?.text == "建设")
+        next.space()
+        current = next.learningSnapshot()
+        let bytes = current
+        queue.async { try! bytes.write(to: file, options: .atomic) }
+    }
+    queue.async { done.signal() }
+    release.signal()
+    let finished = await eventually { done.wait(timeout: .now()) == .success }
+    check("ordered delayed persistence ends with newest snapshot",
+          finished && (try? Data(contentsOf: file)) == current)
+}
+
 let arguments = CommandLine.arguments
 await aiChecks()
 learningChecks(arguments)
 sessionChecks(arguments)
 fuzzyChecks(arguments)
+candidateGoldens(arguments)
+rankNumericBoundaryChecks()
+candidateIdentityChecks()
+await coordinatorChecks()
+await sessionIsolationChecks(arguments)
+await candidateInteractionChecks(arguments)
+await lateLoadChecks()
+await completedResultRevocationChecks(arguments)
+await reattachChecks(arguments)
+await learningTransferChecks(arguments)
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

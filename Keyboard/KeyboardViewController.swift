@@ -55,7 +55,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         // The app being typed in leaving the screen is the last sure moment to write anything.
         for name in [Notification.Name.NSExtensionHostWillResignActive, .NSExtensionHostDidEnterBackground] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.persistLearning() }
+                MainActor.assumeIsolated {
+                    self?.session?.invalidateRerank()
+                    self?.persistLearning()
+                }
             }
         }
         guard let root = view else { return }
@@ -137,7 +140,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         bar.onPhrases = { [weak self] in self?.toggleSaved(.phrases) }
         bar.onHelp = { [weak self] in self?.toggleSaved(.help) }
         saved.onRead = { [weak self] in self?.readFromBar() }
-        grid.onTap = { [weak self] index in self?.session?.tapItem(index) }
+        grid.onPress = { [weak self] index in self?.candidatePress(at: index, trackField: false) }
         spellingRow.onTap = { [weak self] index in self?.session?.chooseSpelling(index) }
         bar.onExpand = { [weak self] in self?.session?.toggleExpanded() }
         cardHeight = card.heightAnchor.constraint(equalToConstant: 0)
@@ -178,10 +181,11 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         keys.onGlobe = { [weak self] view, event in self?.handleInputModeList(from: view, with: event) }
         // A pick changes the field like a key does: noted, so the change is not taken for the
         // app's own and the 联想 that follow it are kept.
-        bar.onTap = { [weak self] index in
-            guard let self, let session else { return }
-            session.tapItem(index)
-            if !session.isComposing { expectedBefore = textDocumentProxy.documentContextBeforeInput }
+        bar.onPress = { [weak self] index in self?.candidatePress(at: index, trackField: true) }
+        bar.onScrollStart = { [weak self] in
+            guard let session = self?.session else { return nil }
+            let interaction = session.beginCandidateScroll()
+            return { [weak session] in session?.endCandidateScroll(interaction) }
         }
         bar.onFix = { [weak self] in self?.session?.tapFix() }
         loadEngine()
@@ -215,53 +219,72 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     // MARK: AI 整句排序
 
-    /// The character model while AI 整句排序 is on: loaded off the main thread the first time,
-    /// then handed to each session.
-    private var sentenceScorer: TimedSentenceScorer?
-    private var sentenceScorerLoading = false
+    private nonisolated static let models = ModelExecutionCoordinator(measureFootprint: { KeyboardViewController.memoryFootprintMB() })
+    private var modelBinding: UUID?
+
+    deinit {
+        if let binding = modelBinding { KeyboardViewController.models.unbind(binding) }
+    }
 
     private func syncSentenceScorer() {
+        guard let binding = modelBinding else { return }
+        guard SharedSettings.aiRerank else {
+            saveSentenceScorerStats()
+            session?.invalidateRerank()
+            Self.models.setModelDemand(.disabled, binding: binding)
+            pausedForHeat = false
+            return
+        }
         if Self.phoneIsHot {
-            if !pausedForHeat, sentenceScorer != nil { perf.thermalPauses += 1 }
+            if !pausedForHeat, Self.models.isReady(binding) { perf.thermalPauses += 1 }
+            if !pausedForHeat { session?.invalidateRerank() }
             pausedForHeat = true
-            session?.setSentenceScorer(nil)
+            Self.models.setModelDemand(.paused, binding: binding)
             return
         }
         pausedForHeat = false
-        guard SharedSettings.aiRerank else {
+        guard let modelPath = Bundle.main.path(forResource: "charlm", ofType: "bin"),
+              let vocabPath = Bundle.main.path(forResource: "charlm_vocab", ofType: "txt") else {
             saveSentenceScorerStats()
-            sentenceScorer = nil
-            session?.setSentenceScorer(nil)
+            session?.invalidateRerank()
+            Self.models.setModelDemand(.disabled, binding: binding)
             return
         }
-        if let sentenceScorer {
-            session?.setSentenceScorer(sentenceScorer)
-            return
-        }
-        guard !sentenceScorerLoading,
-              let modelPath = Bundle.main.path(forResource: "charlm", ofType: "bin"),
-              let vocabPath = Bundle.main.path(forResource: "charlm_vocab", ofType: "txt") else { return }
-        sentenceScorerLoading = true
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let memoryBefore = Self.memoryFootprintMB()
-            let model = CharModel(path: modelPath, vocabPath: vocabPath)
-            let added = Self.memoryFootprintMB() - memoryBefore
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.sentenceScorerLoading = false
-                self.perf.memoryScorer = max(self.perf.memoryScorer, added)
-                guard let model, SharedSettings.aiRerank else { return }
-                let scorer = TimedSentenceScorer(model)
-                self.sentenceScorer = scorer
-                self.session?.setSentenceScorer(scorer)
-            }
+        Self.models.setModelDemand(.enabled(modelPath: modelPath, vocabPath: vocabPath), binding: binding)
+    }
+
+    private func saveSentenceScorerStats() {
+        let (calls, millis, loadedMemory) = Self.models.takeStats()
+        perf.memoryScorer = max(perf.memoryScorer, loadedMemory)
+        SharedSettings.addAIRerankStats(calls: calls, millis: millis)
+    }
+
+    private func attachSession(_ current: KeyboardSession) {
+        current.attach(target: self) { [weak self, weak current] in
+            guard let self, let current, self.session === current else { return }
+            self.render()
+            self.scheduleSave()
         }
     }
 
-    /// Adds the time spent scoring since the last save to the setting's summary in the app.
-    private func saveSentenceScorerStats() {
-        guard let (calls, millis) = sentenceScorer?.takeStats() else { return }
-        SharedSettings.addAIRerankStats(calls: calls, millis: millis)
+    private func bindSessionModel() {
+        guard let session else { return }
+        let binding = Self.models.bind()
+        modelBinding = binding
+        session.bindModel(Self.models, binding: binding)
+    }
+
+    private func candidatePress(at index: Int, trackField: Bool) -> ((Bool) -> Void)? {
+        guard let session, let selection = session.beginCandidateInteraction(at: index) else { return nil }
+        return { [weak self, weak session] picked in
+            guard let session else { return }
+            guard picked, let self, self.session === session else {
+                session.endCandidateInteraction(selection)
+                return
+            }
+            session.tapCandidate(selection)
+            if trackField, !session.isComposing { self.expectedBefore = self.textDocumentProxy.documentContextBeforeInput }
+        }
     }
 
     /// English sentences start with a capital.
@@ -281,16 +304,20 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
               let dictionary = MappedDictionary(path: dictPath) else { return }
         engineRules = SharedSettings.fuzzyRules
         let lexicon = PinyinLexicon(dictionary: dictionary, model: LanguageModel(path: modelPath), fuzzy: engineRules)
-        let data = (try? Data(contentsOf: Self.learnedFile)).flatMap(PinyinUserData.decode) ?? PinyinUserData()
+        let transferred = session?.learningSnapshot()
+        let data = transferred.flatMap(PinyinUserData.decode)
+            ?? (try? Data(contentsOf: Self.learnedFile)).flatMap(PinyinUserData.decode) ?? PinyinUserData()
         let learner = PinyinLearner(data: data, lexicon: lexicon)
         let english = bundle.path(forResource: "english", ofType: "txt").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }.map(EnglishWords.init)
-        session = KeyboardSession(lexicon: lexicon, learner: learner, english: english, target: self, decodesInBackground: true, touchLearner: typing.learner)
-        session?.onChange = { [weak self] in
-            self?.render()
-            self?.scheduleSave()
-        }
+        let wasBound = modelBinding != nil
+        session?.detach()
+        bar.cancelCandidateInteraction()
+        grid.cancelCandidateInteraction()
+        let current = KeyboardSession(lexicon: lexicon, learner: learner, english: english, target: self, decodesInBackground: true, touchLearner: typing.learner)
+        session = current
+        attachSession(current)
         savedClock = learner.data.clock
-        if let sentenceScorer { session?.setSentenceScorer(sentenceScorer) }
+        if wasBound { bindSessionModel() }
     }
 
     private static var learnedFile: URL {
@@ -303,6 +330,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         // Each time it comes up it is a keyboard, not the panel left open last time.
         savedTab = nil
         choosingLanguage = false
+        if let session { attachSession(session) }
+        if modelBinding == nil { bindSessionModel() }
         applySettings()
         noticeCopied()
         render()
@@ -352,12 +381,18 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        session?.invalidateRerank()
+        bar.cancelCandidateInteraction()
+        grid.cancelCandidateInteraction()
         pasteboardTimer?.invalidate()
         // A card left up would come back over another field, its 替换 aimed at text that isn't there.
         if !card.isHidden { closeCard() }
         session?.settleOffer()
-        saveLearning()
         saveSentenceScorerStats()
+        saveLearning()
+        session?.detach()
+        if let binding = modelBinding { Self.models.unbind(binding) }
+        modelBinding = nil
     }
 
     private func saveLearning() {
@@ -887,37 +922,3 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         textDocumentProxy.deleteBackward()
     }
 }
-
-/// The character model, timing each call for AI 整句排序's summary in the app. It runs on the
-/// session's decoding queue while the main thread takes the totals, hence the lock.
-final class TimedSentenceScorer: SentenceScorer {
-    private let model: CharModel
-    private let lock = NSLock()
-    private var calls = 0
-    private var millis = 0.0
-
-    init(_ model: CharModel) { self.model = model }
-
-    func score(_ texts: [String]) -> [Float]? {
-        let started = CFAbsoluteTimeGetCurrent()
-        let result = model.score(texts)
-        let elapsed = (CFAbsoluteTimeGetCurrent() - started) * 1000
-        lock.lock()
-        calls += 1
-        millis += elapsed
-        lock.unlock()
-        return result
-    }
-
-    /// The calls and milliseconds since the last time.
-    func takeStats() -> (Int, Double) {
-        lock.lock()
-        defer {
-            calls = 0
-            millis = 0
-            lock.unlock()
-        }
-        return (calls, millis)
-    }
-}
-

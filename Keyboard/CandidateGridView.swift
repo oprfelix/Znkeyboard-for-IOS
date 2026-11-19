@@ -2,7 +2,21 @@ import UIKit
 
 /// All the candidates, opened from the bar's arrow, in the place of the keys.
 final class CandidateGridView: CandidateScroller {
-    var onTap: ((Int) -> Void)?
+    var onPress: ((Int) -> ((Bool) -> Void)?)?
+    private weak var pressed: UIButton?
+    private var completePress: ((Bool) -> Void)?
+
+    override var isHidden: Bool {
+        didSet { if isHidden && !oldValue { cancelCandidateInteraction() } }
+    }
+
+    private final class CandidateButton: UIButton {
+        var activateCandidate: (() -> Bool)?
+
+        override func accessibilityActivate() -> Bool {
+            activateCandidate?() ?? false
+        }
+    }
 
     private static let rowHeight: CGFloat = 46
     private static let inset: CGFloat = 8
@@ -38,13 +52,20 @@ final class CandidateGridView: CandidateScroller {
         let width = bounds.width - 2 * Self.inset
         guard width > 0 else { return }
         while buttons.count < items.count {
-            let button = UIButton(type: .custom)
+            let button = CandidateButton(type: .custom)
             button.tag = buttons.count
             button.titleLabel?.font = Self.font
             button.titleLabel?.lineBreakMode = .byTruncatingTail
             button.setTitleColor(.label, for: .normal)
             button.setTitleColor(.secondaryLabel, for: .highlighted)
+            button.activateCandidate = { [weak self, weak button] in
+                guard let self, let button, let complete = self.onPress?(button.tag) else { return false }
+                complete(true)
+                return true
+            }
+            button.addTarget(self, action: #selector(began), for: .touchDown)
             button.addTarget(self, action: #selector(tapped), for: .touchUpInside)
+            button.addTarget(self, action: #selector(cancelled), for: [.touchCancel, .touchUpOutside])
             buttons.append(button)
             addSubview(button)
         }
@@ -77,5 +98,28 @@ final class CandidateGridView: CandidateScroller {
         contentSize = CGSize(width: bounds.width, height: y)
     }
 
-    @objc private func tapped(_ sender: UIButton) { onTap?(sender.tag) }
+    @objc private func began(_ sender: UIButton) {
+        let previous = completePress
+        pressed = sender
+        completePress = onPress?(sender.tag)
+        previous?(false)
+    }
+
+    @objc private func tapped(_ sender: UIButton) {
+        guard sender === pressed else { return }
+        finishPress(picked: true)
+    }
+
+    @objc private func cancelled(_ sender: UIButton) {
+        if sender === pressed { cancelCandidateInteraction() }
+    }
+
+    func cancelCandidateInteraction() { finishPress(picked: false) }
+
+    private func finishPress(picked: Bool) {
+        let completion = completePress
+        pressed = nil
+        completePress = nil
+        completion?(picked)
+    }
 }
