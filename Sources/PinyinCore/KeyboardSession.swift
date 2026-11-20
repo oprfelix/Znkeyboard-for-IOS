@@ -85,6 +85,8 @@ public final class KeyboardSession {
     /// One reading of the letters, handed to [decoding].
     private struct Job: Sendable {
         let id: Int
+        let created: UInt64
+        let inputBegan: UInt64
         let text: String
         let before: (text: String, id: Int)?
         let taps: SentenceDecoder.Taps
@@ -95,6 +97,9 @@ public final class KeyboardSession {
     private let decoding: DispatchQueue?
     private var nextJob = 0
     private var latestJob: Job?
+    private var inputTimingStart: UInt64?
+    public func beginInputTiming() { inputTimingStart = RerankPerformance.now() }
+    public func endInputTiming() { inputTimingStart = nil }
     private var lifecycle = UUID()
     @_spi(Testing) public var beforeBaseDecode: (@Sendable () -> Void)?
     /// Shared gate keeps obsolete jobs from preparing extra AI hypotheses during settle.
@@ -104,6 +109,7 @@ public final class KeyboardSession {
     private var model: ModelExecutionCoordinator?
     private var modelBinding: UUID?
     private var attached = true
+    private var recoveryTimingStart: UInt64?
     private var rankTimer: Timer?
     private var rankRevision = UUID()
     private var appliedRevision: UUID?
@@ -132,6 +138,7 @@ public final class KeyboardSession {
     }
     /// How long the engine took per reading, for the app's 性能诊断 page.
     private let decodeTimes = DecodeTimes()
+    public let performance = RerankPerformance()
     /// How long typing must pause before AI 整句排序 runs.
     private static let rankPause: TimeInterval = 0.1
     /// The newest letters whose candidates are not in yet.
@@ -141,6 +148,8 @@ public final class KeyboardSession {
     /// All one reading of the composition gives the keyboard.
     private struct Reading: Sendable {
         var found: [PinyinEngine.Candidate]
+        var started: UInt64 = 0
+        var completed: UInt64 = 0
         var rerank: PinyinEngine.RerankInput?
         var whole = false
         var display = ""
@@ -728,6 +737,8 @@ public final class KeyboardSession {
     }
 
     private func update(_ text: String, tap: [Float]? = nil, sample: TypingLearner.Sample? = nil) {
+        let inputBegan = inputTimingStart ?? RerankPerformance.now()
+        recoveryTimingStart = nil
         invalidateRerank()
         taps.follow(composing, text, tap: tap, token: sample)
         fix = nil
@@ -753,11 +764,13 @@ public final class KeyboardSession {
             nextJob += 1
             scoreGate.set(latest: nextJob)
             let before = (learner.context ?? fieldContext).map { (text: $0.text, id: $0.id) }
-            let job = Job(id: nextJob, text: text, before: before, taps: taps.snapshot, nineKey: nineKey)
+            let job = Job(id: nextJob, created: RerankPerformance.now(), inputBegan: inputBegan, text: text, before: before, taps: taps.snapshot, nineKey: nineKey)
             latestJob = job
             if decoding == nil {
-                show(decoderState.read(job), jobID: job.id)
-                changed()
+                let began = RerankPerformance.now()
+                let reading = decoderState.read(job)
+                performance.record(.synchronousBaseCompute, from: began)
+                applyBase(reading, job: job)
                 return
             }
             waiting = job
@@ -786,6 +799,7 @@ public final class KeyboardSession {
         self.target = target
         self.onChange = onChange
         if !composing.isEmpty, presentedJob != nextJob, let job = latestJob {
+            recoveryTimingStart = RerankPerformance.now()
             waiting = job
             if running == nil { start(job) }
         }
@@ -794,6 +808,7 @@ public final class KeyboardSession {
     public func detach() {
         invalidateRerank()
         attached = false
+        recoveryTimingStart = nil
         lifecycle = UUID()
         target = nil
         onChange = nil
@@ -815,17 +830,23 @@ public final class KeyboardSession {
     private func start(_ job: Job) {
         running = job.id
         let revision = rankRevision
+        let queueOrigin = recoveryTimingStart ?? job.created
         let lifetime = lifecycle
         let beforeDecode = beforeBaseDecode
         let allowsRerank = modelBinding.map { model?.isReady($0) == true } ?? false
         let receiver = SessionDelivery(self)
-        decoding?.async { [decoderState, scoreGate, decodeTimes] in
+        decoding?.async { [decoderState, scoreGate, decodeTimes, performance] in
             beforeDecode?()
-            let started = CFAbsoluteTimeGetCurrent()
-            let reading = decoderState.read(job, allowsRerank: allowsRerank && scoreGate.allows(job.id))
-            decodeTimes.add((CFAbsoluteTimeGetCurrent() - started) * 1000)
-            decoderState.decoded = (job.id, reading)
-            DispatchQueue.main.async { receiver.session?.finished(job.id, lifetime: lifetime, revision: revision, reading) }
+            let started = RerankPerformance.now()
+            var reading = decoderState.read(job, allowsRerank: allowsRerank && scoreGate.allows(job.id))
+            reading.started = started
+            reading.completed = RerankPerformance.now()
+            performance.record(.baseQueue, from: queueOrigin, to: started)
+            performance.record(.baseCompute, from: started, to: reading.completed)
+            decodeTimes.add(Double(reading.completed - started) / 1_000_000)
+            let completedReading = reading
+            decoderState.decoded = (job.id, completedReading)
+            DispatchQueue.main.async { receiver.session?.finished(job.id, lifetime: lifetime, revision: revision, completedReading) }
         }
     }
 
@@ -836,11 +857,13 @@ public final class KeyboardSession {
         let text = job.text
         rankTimer?.invalidate()
         let receiver = SessionDelivery(self)
+        let debounceStarted = RerankPerformance.now()
         let timer = Timer(timeInterval: Self.rankPause, repeats: false) { [weak model] _ in
             MainActor.assumeIsolated {
                 guard let session = receiver.session, let model,
                       session.isCurrentRerank(binding: binding, revision: revision, jobID: id, text: text) else { return }
                 session.rankTimer = nil
+                model.performance.record(.debounce, from: debounceStarted)
                 model.submit(binding: binding, texts: input.hypotheses.map { $0.candidate.text },
                              assemble: { PinyinEngine.rebuildCandidates(input, scores: $0) },
                              deliver: { candidates in
@@ -862,7 +885,10 @@ public final class KeyboardSession {
 
     private func applyRerank(_ result: RankResult) {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard isCurrentRerank(binding: result.binding, revision: result.revision, jobID: result.jobID, text: result.text) else { return }
+        guard isCurrentRerank(binding: result.binding, revision: result.revision, jobID: result.jobID, text: result.text) else {
+            model?.performance.increment(.staleDiscarded)
+            return
+        }
         guard !expanded, candidateInteractions.isEmpty else {
             frozenResult = result
             return
@@ -894,12 +920,31 @@ public final class KeyboardSession {
         }
         if job.id == id {
             waiting = nil
-            show(reading, jobID: job.id)
-            changed()
+            performance.record(.baseDelivery, from: reading.completed)
+            applyBase(reading, job: job)
             if let input = reading.rerank { rankLater(job, revision: revision, input: input) }
         } else {
             start(job)
         }
+    }
+
+    /// Called only where changed() actually requests presentation. settle prepares candidates
+    /// for a synchronous caller and records its separate readiness metric instead.
+    private func applyBase(_ reading: Reading, job: Job) {
+        let received = RerankPerformance.now()
+        let requestsPresentation = attached && onChange != nil
+        show(reading, jobID: job.id)
+        changed()
+        if requestsPresentation {
+            let applied = RerankPerformance.now()
+            performance.record(.baseApply, from: received, to: applied)
+            if let recoveryTimingStart {
+                performance.record(.recoveryToBaseApplication, from: recoveryTimingStart, to: applied)
+            } else {
+                performance.record(.inputToBaseApplication, from: job.inputBegan, to: applied)
+            }
+        }
+        recoveryTimingStart = nil
     }
 
     private func show(_ reading: Reading, jobID: Int) {
@@ -920,11 +965,17 @@ public final class KeyboardSession {
     public func settle() { settle(revokingRerank: true) }
 
     private func settle(revokingRerank: Bool) {
+        let began = RerankPerformance.now()
+        defer { performance.record(.settle, from: began) }
         if revokingRerank { invalidateRerank() }
         // A commit is waiting: the model's reordering isn't worth the wait.
         scoreGate.set(settling: true)
         defer { scoreGate.set(settling: false) }
-        if running != nil { decoding?.sync {} }
+        if running != nil {
+            let waitStarted = RerankPerformance.now()
+            decoding?.sync {}
+            performance.record(.settleWait, from: waitStarted)
+        }
         running = nil
         let done = decoderState.decoded
         decoderState.decoded = nil
@@ -933,8 +984,19 @@ public final class KeyboardSession {
         if let done, done.id == job.id {
             show(done.reading, jobID: job.id)
         } else {
-            show(decoderState.read(job), jobID: job.id)
+            let computeStarted = RerankPerformance.now()
+            let reading = decoderState.read(job)
+            performance.record(.settleCompute, from: computeStarted)
+            show(reading, jobID: job.id)
         }
+        if attached {
+            if let recoveryTimingStart {
+                performance.record(.recoveryToSettledCandidates, from: recoveryTimingStart)
+            } else {
+                performance.record(.inputToSettledCandidates, from: job.inputBegan)
+            }
+        }
+        recoveryTimingStart = nil
     }
 
     private func select(_ index: Int, byHand: Bool) {

@@ -8,6 +8,18 @@ import Foundation
 /// vocabulary at a time, with a running log-sum-exp. It gives ln P(text, then a clause
 /// boundary | clause boundary) for each text ([scores]), as the Android keyboard's ONNX model does.
 public final class CharModel {
+    public enum Checkpoint: Equatable, Sendable {
+        case entry, encoded, embedded, layer(Int), operation(layer: Int, stage: Int), projection(Int), finished
+    }
+
+    /// Test-only observer runs synchronously at safe boundaries, outside unsafe buffer scopes.
+    @_spi(Testing) public var onCheckpoint: ((Checkpoint) -> Void)?
+
+    private func cancelled(_ point: Checkpoint, _ isCancelled: () -> Bool) -> Bool {
+        onCheckpoint?(point)
+        return isCancelled()
+    }
+
     private struct Matrix {
         let weights: Int      // int8 [rows, cols]
         let scales: Int       // f32 [rows]
@@ -110,14 +122,24 @@ public final class CharModel {
     /// ln P of each text as a whole clause; characters the model doesn't know count as unknown,
     /// and texts longer than its context are cut.
     public func scores(_ texts: [String]) -> [Float] {
+        texts.isEmpty ? [] : score(texts, isCancelled: { false })!
+    }
+
+    public func score(_ texts: [String], isCancelled: () -> Bool) -> [Float]? {
+        guard !cancelled(.entry, isCancelled), !texts.isEmpty else { return nil }
         let sequences = texts.map { text -> [Int32] in
             [CharModel.boundary] + text.prefix(context - 1).map { ids[$0] ?? CharModel.unknown }
         }
-        return score(sequences: sequences)
+        guard !cancelled(.encoded, isCancelled) else { return nil }
+        return forward(sequences: sequences, isCancelled: isCancelled)
     }
 
     /// [sequences]: each the boundary, then the characters' ids.
     public func score(sequences: [[Int32]]) -> [Float] {
+        forward(sequences: sequences, isCancelled: { false })!
+    }
+
+    private func forward(sequences: [[Int32]], isCancelled: () -> Bool) -> [Float]? {
         let starts = sequences.reduce(into: [0]) { $0.append($0.last! + $1.count) }
         let rows = starts.last!
         if rows == 0 { return [] }
@@ -143,18 +165,24 @@ public final class CharModel {
             }
         }
 
-        for layer in layers {
+        guard !cancelled(.embedded, isCancelled) else { return nil }
+        for (index, layer) in layers.enumerated() {
+            guard !cancelled(.layer(index), isCancelled) else { return nil }
             layerNorm(x, into: &h, rows: rows, weight: layer.ln1w, bias: layer.ln1b)
             multiply(h, by: layer.qkv, bias: layer.qkvBias, rows: rows, into: &qkv)
-            attend(qkv, starts: starts, into: &attended)
+            guard !cancelled(.operation(layer: index, stage: 0), isCancelled) else { return nil }
+            guard attend(qkv, starts: starts, into: &attended, isCancelled: isCancelled) else { return nil }
+            guard !cancelled(.operation(layer: index, stage: 1), isCancelled) else { return nil }
             multiply(attended, by: layer.proj, bias: layer.projBias, rows: rows, into: &h)
             vDSP_vadd(x, 1, h, 1, &x, 1, vDSP_Length(rows * dim))
             layerNorm(x, into: &h, rows: rows, weight: layer.ln2w, bias: layer.ln2b)
+            guard !cancelled(.operation(layer: index, stage: 2), isCancelled) else { return nil }
             multiply(h, by: layer.ff1, bias: layer.ff1Bias, rows: rows, into: &hidden)
             for i in 0..<hidden.count {
                 let v = hidden[i]
                 hidden[i] = 0.5 * v * (1 + erff(v * 0.70710678))
             }
+            guard !cancelled(.operation(layer: index, stage: 3), isCancelled) else { return nil }
             multiply(hidden, by: layer.ff2, bias: layer.ff2Bias, rows: rows, into: &h)
             vDSP_vadd(x, 1, h, 1, &x, 1, vDSP_Length(rows * dim))
         }
@@ -165,7 +193,8 @@ public final class CharModel {
         for (s, sequence) in sequences.enumerated() {
             for t in 0..<(sequence.count - 1) { targets[starts[s] + t] = Int(sequence[t + 1]) }
         }
-        let logp = logProbabilities(h, rows: rows, targets: targets)
+        guard let logp = logProbabilities(h, rows: rows, targets: targets, isCancelled: isCancelled),
+              !cancelled(.finished, isCancelled) else { return nil }
         return sequences.indices.map { s in (starts[s]..<starts[s + 1]).reduce(Float(0)) { $0 + logp[$1] } }
     }
 
@@ -222,13 +251,14 @@ public final class CharModel {
     }
 
     /// Causal self-attention within each sequence, head by head.
-    private func attend(_ qkv: [Float], starts: [Int], into out: inout [Float]) {
+    private func attend(_ qkv: [Float], starts: [Int], into out: inout [Float], isCancelled: () -> Bool) -> Bool {
         let headDim = dim / heads
         let scale = 1 / sqrtf(Float(headDim))
         var weights = [Float](repeating: 0, count: context)
         for s in 0..<(starts.count - 1) {
             let first = starts[s], length = starts[s + 1] - first
             for head in 0..<heads {
+                guard !isCancelled() else { return false }
                 let offset = head * headDim
                 for i in 0..<length {
                     let q = (first + i) * 3 * dim + offset
@@ -255,10 +285,11 @@ public final class CharModel {
                 }
             }
         }
+        return true
     }
 
     /// ln P(target) for each row, the output projection (the embedding, tied) a slice at a time.
-    private func logProbabilities(_ h: [Float], rows: Int, targets: [Int]) -> [Float] {
+    private func logProbabilities(_ h: [Float], rows: Int, targets: [Int], isCancelled: () -> Bool) -> [Float]? {
         var maxima = [Float](repeating: -.infinity, count: rows)
         var sums = [Float](repeating: 0, count: rows)
         var picked = [Float](repeating: 0, count: rows)
@@ -266,6 +297,7 @@ public final class CharModel {
         var logits = [Float](repeating: 0, count: rows * slice)
         var first = 0
         while first < vocab {
+            guard !cancelled(.projection(first), isCancelled) else { return nil }
             let count = min(slice, vocab - first)
             dequantize(embed, first: first, count: count)
             scratch.withUnsafeBufferPointer { w in
@@ -299,7 +331,7 @@ public final class CharModel {
     }
 }
 
-extension CharModel: SentenceScorer {
+extension CharModel: CancellableSentenceScorer {
     public func score(_ texts: [String]) -> [Float]? {
         texts.isEmpty ? nil : scores(texts)
     }

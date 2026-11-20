@@ -305,6 +305,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         engineRules = SharedSettings.fuzzyRules
         let lexicon = PinyinLexicon(dictionary: dictionary, model: LanguageModel(path: modelPath), fuzzy: engineRules)
         let transferred = session?.learningSnapshot()
+        emitInternalPerformance()
         let data = transferred.flatMap(PinyinUserData.decode)
             ?? (try? Data(contentsOf: Self.learnedFile)).flatMap(PinyinUserData.decode) ?? PinyinUserData()
         let learner = PinyinLearner(data: data, lexicon: lexicon)
@@ -461,8 +462,23 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         perf.hottest = max(perf.hottest, ProcessInfo.processInfo.thermalState.rawValue)
     }
 
+    /// ZN_INTERNAL_PERFORMANCE is an explicit compiler flag for internal Release builds.
+    private func emitInternalPerformance() {
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let baseTimings = session?.performance
+        let modelTimings = Self.models.performance
+        Self.saveQueue.async {
+            if let baseTimings { NSLog("ZnKeyboard base software timings\n%@", baseTimings.report()) }
+            NSLog("ZnKeyboard AI software timings\n%@", modelTimings.report())
+        }
+        #endif
+
+    }
+
     /// Adds what was measured since the last time to the app's 性能诊断 page.
     private func flushPerf() {
+        emitInternalPerformance()
+
         if let times = session?.takeDecodeTimes() {
             perf.decodes += times.count
             perf.decodeMillis += times.millis
@@ -513,6 +529,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     private func typed(_ text: String, _ tap: [Float]?, _ sample: TypingLearner.Sample?) {
         guard let session else { return }
+        session.beginInputTiming()
+        defer { session.endInputTiming() }
         hasNewCopy = false
         for character in text {
             typing.learner.onCommitted(character, sample)
@@ -561,6 +579,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     private func pressed(_ key: KeyboardKeysView.Key) {
         guard let session else { return }
+        session.beginInputTiming()
+        defer { session.endInputTiming() }
         hasNewCopy = false
         if case .letters = key {} else { lastMultiTap = nil }
         switch key {

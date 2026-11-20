@@ -8,6 +8,11 @@ public protocol SentenceScorer: AnyObject {
     func score(_ texts: [String]) -> [Float]?
 }
 
+/// Optional capability used by the serial model owner. Legacy injected scorers remain valid.
+public protocol CancellableSentenceScorer: SentenceScorer {
+    func score(_ texts: [String], isCancelled: () -> Bool) -> [Float]?
+}
+
 /// Turns typed pinyin into candidates: a port of PinyinEngine.kt.
 public final class PinyinEngine {
     public static let alternativesLimit = 20

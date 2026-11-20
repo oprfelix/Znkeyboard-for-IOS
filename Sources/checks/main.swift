@@ -837,6 +837,367 @@ final class BaseDecodeGate: @unchecked Sendable {
           finished && (try? Data(contentsOf: file)) == current)
 }
 
+
+func stage2MetricChecks() {
+    let timings = RerankPerformance()
+    check("empty timing series has no invented percentile", timings.summaries().isEmpty)
+    for i in 1...1000 { timings.add(.baseQueue, milliseconds: Double(i)) }
+    timings.add(.baseQueue, milliseconds: .nan)
+    timings.record(.baseCompute, from: 10, to: 9)
+    let series = timings.summaries()[.baseQueue]!
+    check("timing capacity and nearest-rank percentiles", series.count == 1000 && series.retained == 256 &&
+          series.p50 == 872 && series.p95 == 988 && series.p99 == 998 && series.maximum == 1000)
+    check("invalid timings are excluded", timings.summaries()[.baseCompute] == nil)
+    let start = RerankPerformance.now()
+    for _ in 0..<10000 { timings.add(.baseCompute, milliseconds: 1) }
+    let elapsed = Double(RerankPerformance.now() - start) / 1_000_000
+    print("METRIC OVERHEAD 10000 appends ms=\(elapsed), latest256; sample rate=100%")
+}
+
+/// The first computation cooperates, but remains inside score until the test releases its gate.
+final class CooperativeScorer: CancellableSentenceScorer, @unchecked Sendable {
+    let began = DispatchSemaphore(value: 0)
+    let sawCancellation = DispatchSemaphore(value: 0)
+    let exit = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var calls = 0
+    func score(_ texts: [String]) -> [Float]? { score(texts, isCancelled: { false }) }
+    func score(_ texts: [String], isCancelled: () -> Bool) -> [Float]? {
+        lock.lock()
+        calls += 1
+        let first = calls == 1
+        lock.unlock()
+        if first {
+            began.signal()
+            let deadline = DispatchTime.now() + .seconds(5)
+            while !isCancelled(), DispatchTime.now() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+            sawCancellation.signal()
+            _ = exit.wait(timeout: .now() + 5)
+            return nil
+        }
+        return Array(repeating: 0, count: texts.count)
+    }
+}
+
+@MainActor func cooperativeCoordinatorChecks(_ args: [String]) async {
+    let scorer = CooperativeScorer()
+    let owner = ModelExecutionCoordinator(load: { _, _ in scorer })
+    let binding = owner.bind()
+    owner.setModelDemand(.enabled(modelPath: "fake", vocabPath: "fake"), binding: binding)
+    let ready = await eventually { owner.isReady(binding) }
+    check("cooperative model ready", ready)
+    guard ready, args.count > 2 else { return }
+    let dictionary = MappedDictionary(path: args[1])!
+    let lm = LanguageModel(path: args[2])!
+    let lexicon = PinyinLexicon(dictionary: dictionary, model: lm)
+    let field = FakeField()
+    let session = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                  english: nil, target: field, decodesInBackground: true)
+    session.bindModel(owner, binding: binding)
+    "simananzhui".forEach { session.type($0) }
+    let began = await eventually { scorer.began.wait(timeout: .now()) == .success }
+    session.type("a")
+    session.type("n")
+    var base = false
+    session.onChange = { base = true }
+    let delivered = await eventually { base }
+    session.settle()
+    let cancelled = await eventually { scorer.sawCancellation.wait(timeout: .now()) == .success }
+    check("base and settle finish before cancelled scorer physically exits", began && delivered && cancelled &&
+          owner.performance.counter(.runningCancelled) == 1 && owner.performance.summaries()[.cancellationReturn] == nil)
+    var applied = false
+    for _ in 0..<1000 {
+        owner.submit(binding: binding, texts: ["C"], assemble: { _ in [] }, deliver: { _ in applied = true })
+    }
+    scorer.exit.signal()
+    let got = await eventually { applied && owner.workerIdle }
+    let stats = owner.performance.summaries()
+    check("cancelled A exits and latest C completes on same owner", got &&
+          stats[.cancellationReturn]?.count == 1 && stats[.inference]?.count == 2 &&
+          owner.performance.counter(.pendingReplaced) == 999 && owner.performance.counter(.completedInference) == 1)
+    print("COOPERATIVE METRICS\n" + owner.performance.report())
+    session.detach()
+    owner.unbind(binding)
+}
+
+
+/// Forces cancellation immediately after a safe-boundary query has selected "continue".
+/// The following whole layer/slice must return before cancellation can be observed.
+final class RealModelCancellationRun: @unchecked Sendable {
+    let model: CharModel
+    let atBoundary = DispatchSemaphore(value: 0)
+    let resume = DispatchSemaphore(value: 0)
+    let completed = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var requested: UInt64?
+    private var outcome: [Float]?
+    private var returned: UInt64 = 0
+
+    init(_ model: CharModel) { self.model = model }
+
+    func start(at target: CharModel.Checkpoint, texts: [String]) {
+        DispatchQueue(label: "checks.real-model").async { [self] in
+            var point = CharModel.Checkpoint.entry
+            var blocked = false
+            model.onCheckpoint = { point = $0 }
+            let scores = model.score(texts, isCancelled: {
+                if point == target && !blocked {
+                    blocked = true
+                    self.atBoundary.signal()
+                    _ = self.resume.wait(timeout: .now() + 5)
+                    return false
+                }
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                return self.requested != nil
+            })
+            model.onCheckpoint = nil
+            lock.lock()
+            outcome = scores
+            returned = RerankPerformance.now()
+            lock.unlock()
+            completed.signal()
+        }
+    }
+
+    func cancelAndResume() {
+        lock.lock()
+        requested = RerankPerformance.now()
+        lock.unlock()
+        resume.signal()
+    }
+
+    var result: (Bool, Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (outcome == nil && returned >= (requested ?? UInt64.max),
+                Double(returned - (requested ?? returned)) / 1_000_000)
+    }
+}
+
+func realCancellationChecks() {
+    guard let baselinePath = ProcessInfo.processInfo.environment["ZN_STAGE2_MODEL_BASELINE"] else {
+        print("real model comparison skipped: set ZN_STAGE2_MODEL_BASELINE")
+        return
+    }
+    let path = "Sources/PinyinCore/Resources/"
+    let model = CharModel(path: path + "charlm.bin", vocabPath: path + "charlm_vocab.txt")!
+    let batches = [["你好"], ["我跟你一块吃饭", "我跟你一起吃饭"],
+                   Array(repeating: String(repeating: "这是一段用于测试模型的长句", count: 6), count: 8)]
+    let expected = try! JSONDecoder().decode([[UInt32]].self, from: Data(contentsOf: URL(fileURLWithPath: baselinePath)))
+    var actual: [[UInt32]] = []
+    for batch in batches { for _ in 0..<3 { actual.append(model.score(batch)!.map { $0.bitPattern }) } }
+    check("real model normal scores bit-identical to Stage 1", actual == expected)
+    let batch = batches[1]
+    let gold = model.score(batch)!.map { $0.bitPattern }
+    let points: [CharModel.Checkpoint] = [.entry, .encoded, .embedded, .layer(0), .layer(3), .layer(5),
+                                         .operation(layer: 2, stage: 0), .operation(layer: 3, stage: 3),
+                                         .projection(0), .projection(1024), .finished]
+    for point in points {
+        for _ in 0..<2 {
+            var cancel = false
+            var reached = false
+            var requested: UInt64 = 0
+            model.onCheckpoint = { current in
+                if current == point { reached = true; requested = RerankPerformance.now(); cancel = true }
+            }
+            let outcome = model.score(batch, isCancelled: { cancel })
+            let returned = RerankPerformance.now()
+            check("real cancellation at \(point) yields no partial score", reached && outcome == nil)
+            print("REAL CANCEL \(point) request-to-return-ms=\(Double(returned - requested) / 1_000_000)")
+            model.onCheckpoint = nil
+            check("scratch safely reused after \(point)", model.score(batch)!.map { $0.bitPattern } == gold)
+        }
+    }
+    let cancellationTimings = RerankPerformance()
+    for target: CharModel.Checkpoint in [.layer(0), .layer(3), .layer(5), .projection(0), .projection(1024)] {
+        let run = RealModelCancellationRun(model)
+        run.start(at: target, texts: batches[2])
+        let began = run.atBoundary.wait(timeout: .now() + 5) == .success
+        run.cancelAndResume()
+        let finished = run.completed.wait(timeout: .now() + 5) == .success
+        let result = run.result
+        check("real cross-thread cancellation finishes safe interval after \(target)", began && finished && result.0)
+        cancellationTimings.add(.cancellationReturn, milliseconds: result.1)
+        print("REAL ACTIVE CANCEL \(target) ms=\(result.1)")
+        check("real model reusable after active cancellation", model.score(batch)!.map { $0.bitPattern } == gold)
+    }
+    print("REAL ACTIVE CANCEL bounded samples\n" + cancellationTimings.report())
+    let observations = RerankPerformance()
+    var previous: UInt64?
+    model.onCheckpoint = { _ in
+        let now = RerankPerformance.now()
+        if let previous { observations.record(.inference, from: previous, to: now) }
+        previous = now
+    }
+    _ = model.score(batches[2], isCancelled: { false })
+    model.onCheckpoint = nil
+    print("REAL MODEL safe-boundary intervals, long batch8\n" + observations.report())
+}
+
+
+@MainActor func stage2RuntimeSamples(_ args: [String]) async {
+    guard ProcessInfo.processInfo.environment["ZN_STAGE2_RUNTIME_SAMPLES"] == "1" else { return }
+    let resources = "Sources/PinyinCore/Resources/"
+    let owner = ModelExecutionCoordinator()
+    let binding = owner.bind()
+    owner.setModelDemand(.enabled(modelPath: resources + "charlm.bin", vocabPath: resources + "charlm_vocab.txt"), binding: binding)
+    let ready = await eventually { owner.isReady(binding) }
+    check("runtime sample real model ready", ready)
+    guard ready else { return }
+    let lexicon = PinyinLexicon(dictionary: MappedDictionary(path: args[1])!, model: LanguageModel(path: args[2])!)
+    let field = FakeField()
+    let session = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                  english: nil, target: field, decodesInBackground: true)
+    session.bindModel(owner, binding: binding)
+    var deliveries = 0
+    session.onChange = { deliveries += 1 }
+    for slow in [false, true] {
+        for _ in 0..<3 {
+            for letter in "simananzhui" {
+                let previous = deliveries
+                session.type(letter)
+                if slow {
+                    _ = await eventually { deliveries > previous }
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                }
+            }
+            let end = deliveries
+            _ = await eventually { deliveries > end || !session.candidates.isEmpty }
+            session.settle()
+            session.discardComposition()
+        }
+    }
+    let base = session.performance
+    let ai = owner.performance
+    let report = await Task.detached { base.report() + "\nAI\n" + ai.report() }.value
+    print("RUNTIME MAC samples; fast/slow=3 repetitions each; slow interval120ms\n" + report)
+    session.detach()
+    owner.unbind(binding)
+}
+
+
+@MainActor func finalBaseMetricChecks(_ args: [String]) async {
+    guard args.count > 2 else { return }
+    func make(_ background: Bool) -> (KeyboardSession, FakeField) {
+        let dictionary = MappedDictionary(path: args[1])!
+        let lexicon = PinyinLexicon(dictionary: dictionary, model: LanguageModel(path: args[2])!)
+        let field = FakeField()
+        return (KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                english: nil, target: field, decodesInBackground: background), field)
+    }
+    let (session, field) = make(true)
+    let gate = BaseDecodeGate()
+    session.beforeBaseDecode = { gate.wait() }
+    session.type("n")
+    let began = await eventually { gate.entered.wait(timeout: .now()) == .success }
+    session.type("i")
+    gate.release.signal()
+    session.settle()
+    let samples = session.performance.summaries()
+    check("settle readiness is separate from presentation and queue computation",
+          began && samples[.settleWait]?.count == 1 && samples[.settleCompute]?.count == 1 &&
+          samples[.inputToSettledCandidates]?.count == 1 && samples[.baseApply] == nil &&
+          samples[.inputToBaseApplication] == nil && samples[.baseDelivery] == nil)
+    let count = samples[.inputToSettledCandidates]?.count
+    session.settle()
+    await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+    check("late finished and repeated settle cannot double-count a consumed job",
+          session.performance.summaries()[.inputToSettledCandidates]?.count == count &&
+          session.performance.summaries()[.baseDelivery] == nil)
+    session.space()
+    check("synchronous settle still commits its valid candidates", field.text == "你")
+    let (synchronous, retainedTarget) = make(false)
+    synchronous.onChange = {}
+    synchronous.type("n")
+    let syncSamples = synchronous.performance.summaries()
+    check("foreground base computation and actual presentation request are measured",
+          syncSamples[.synchronousBaseCompute]?.count == 1 && syncSamples[.baseApply]?.count == 1 &&
+          syncSamples[.inputToBaseApplication]?.count == 1 && syncSamples[.baseDelivery] == nil)
+    withExtendedLifetime(retainedTarget) {}
+    let (asynchronous, retainedAsyncTarget) = make(true)
+    var applied = false
+    asynchronous.onChange = { applied = true }
+    asynchronous.type("n")
+    let received = await eventually { applied }
+    let asyncSamples = asynchronous.performance.summaries()
+    check("normal asynchronous application measures delivery and presentation once",
+          received && asyncSamples[.baseDelivery]?.count == 1 && asyncSamples[.baseApply]?.count == 1)
+    asynchronous.settle()
+    check("settle after published result adds no presentation sample",
+          asynchronous.performance.summaries()[.baseApply]?.count == 1)
+    withExtendedLifetime(retainedAsyncTarget) {}
+    let (resumed, resumedTarget) = make(true)
+    let resumeGate = BaseDecodeGate()
+    resumed.beforeBaseDecode = { resumeGate.wait() }
+    resumed.type("n")
+    let oldStarted = await eventually { resumeGate.entered.wait(timeout: .now()) == .success }
+    resumed.detach()
+    var resumedApplication = false
+    resumed.attach(target: resumedTarget) { resumedApplication = true }
+    resumeGate.release.signal()
+    let restored = await eventually { resumedApplication }
+    let restoredSamples = resumed.performance.summaries()
+    check("recovery records only the new lifecycle presentation",
+          oldStarted && restored && restoredSamples[.baseCompute]?.count == 2 &&
+          restoredSamples[.baseDelivery]?.count == 1 && restoredSamples[.baseApply]?.count == 1 &&
+          restoredSamples[.inputToBaseApplication] == nil && restoredSamples[.recoveryToBaseApplication]?.count == 1)
+
+}
+
+@MainActor func finalAIMetricChecks() async {
+    let scorer = CooperativeScorer()
+    let owner = ModelExecutionCoordinator(load: { _, _ in scorer })
+    let binding = owner.bind()
+    owner.setModelDemand(.enabled(modelPath: "fake", vocabPath: "fake"), binding: binding)
+    guard await eventually({ owner.isReady(binding) }) else { check("counter scorer ready", false); return }
+    var applied = false
+    func submit(_ text: String) {
+        owner.submit(binding: binding, texts: [text], assemble: { _ in [] }, deliver: { _ in applied = true })
+    }
+    submit("A")
+    let started = await eventually { scorer.began.wait(timeout: .now()) == .success }
+    submit("B")
+    submit("C")
+    owner.invalidate(binding)
+    let cancelled = await eventually { scorer.sawCancellation.wait(timeout: .now()) == .success }
+    check("pending replacement and direct revocation have separate exact counters",
+          started && cancelled && owner.performance.counter(.pendingReplaced) == 1 &&
+          owner.performance.counter(.pendingRevoked) == 1 && owner.performance.counter(.runningCancelled) == 1)
+    scorer.exit.signal()
+    _ = await eventually { owner.workerIdle }
+    let cancelledStats = owner.performance.summaries()
+    check("early cancellation retains total duration and separate cancelled duration",
+          cancelledStats[.inference]?.count == 1 && cancelledStats[.cancelledInference]?.count == 1 &&
+          cancelledStats[.cancellationReturn]?.count == 1 && cancelledStats[.completeInference] == nil &&
+          owner.performance.counter(.completedInference) == 0 && owner.performance.counter(.staleDiscarded) == 0)
+    submit("D")
+    let published = waitForMailbox(owner)
+    owner.invalidate(binding)
+    let completed = owner.performance.summaries()
+    check("withdrawn complete delivery remains complete and is not an in-flight cancellation",
+          published && !applied && owner.performance.counter(.completedInference) == 1 &&
+          owner.performance.counter(.runningCancelled) == 1 && owner.performance.counter(.staleDiscarded) == 1 &&
+          completed[.completeInference]?.count == 1 && completed[.cancelledInference]?.count == 1 &&
+          completed[.cancellationReturn]?.count == 1)
+    for key: RerankPerformance.Metric in [.inference, .completeInference, .cancelledInference, .cancellationReturn] {
+        let summary = completed[key]!
+        check("separate inference series \(key) has valid sample counts and percentiles",
+              summary.retained == summary.count && summary.p50 != nil && summary.p95 != nil &&
+              summary.p99 == summary.maximum)
+    }
+    owner.unbind(binding)
+
+    let report = await Task.detached { owner.performance.report() }.value
+    check("diagnostic report exposes window and each counter without request text",
+          report.contains("window=") && report.contains("pendingRevoked=1") &&
+          report.contains("completeInference") && report.contains("cancelledInference") &&
+          !report.contains("modelPath") && !report.contains("fake"))
+    let newWindow = RerankPerformance()
+    check("fresh diagnostic collector isolates a new window",
+          newWindow.summaries().isEmpty && newWindow.counter(.runningCancelled) == 0)
+}
+
 let arguments = CommandLine.arguments
 await aiChecks()
 learningChecks(arguments)
@@ -852,5 +1213,11 @@ await lateLoadChecks()
 await completedResultRevocationChecks(arguments)
 await reattachChecks(arguments)
 await learningTransferChecks(arguments)
+stage2MetricChecks()
+await cooperativeCoordinatorChecks(arguments)
+realCancellationChecks()
+await stage2RuntimeSamples(arguments)
+await finalBaseMetricChecks(arguments)
+await finalAIMetricChecks()
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

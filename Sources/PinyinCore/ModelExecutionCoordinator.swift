@@ -1,5 +1,118 @@
 import Foundation
 
+/// Bounded, text-free software timing. Each series retains the most recent 256 samples.
+/// Percentiles use nearest rank and are computed only by the diagnostics consumer.
+public final class RerankPerformance: @unchecked Sendable {
+    public enum Metric: String, CaseIterable, Sendable {
+        case baseQueue, baseCompute, baseDelivery, baseApply, inputToBaseApplication, settle
+        case settleWait, settleCompute, inputToSettledCandidates, synchronousBaseCompute
+        case recoveryToBaseApplication, recoveryToSettledCandidates
+        case debounce, modelQueue, inference, completeInference, cancelledInference, modelDelivery, cancellationReturn
+    }
+    public enum Counter: String, CaseIterable, Sendable {
+        // Complete, finite, dimension-valid model returns, including returns logically revoked later.
+        case completedInference
+        // Waiting request superseded by submit versus removed by invalidate/configuration change.
+        case pendingReplaced, pendingRevoked
+        // First cancellation request while the scorer call has not yet returned.
+        case runningCancelled
+        // Computed result rejected or queued delivery withdrawn; nil cancelled returns are excluded.
+        case staleDiscarded
+    }
+    public struct Summary: Sendable {
+        public let count: Int
+        public let retained: Int
+        public let p50: Double?
+        public let p95: Double?
+        public let p99: Double?
+        public let maximum: Double?
+    }
+    private struct Series {
+        var samples: [Double] = []
+        var count = 0
+        var cursor = 0
+        var maximum: Double?
+        mutating func add(_ value: Double) {
+            count += 1
+            maximum = max(maximum ?? value, value)
+            if samples.count < 256 { samples.append(value) }
+            else { samples[cursor] = value; cursor = (cursor + 1) % 256 }
+        }
+    }
+    private let lock = NSLock()
+    private let window = UUID()
+    private var series: [Metric: Series] = [:]
+    private var counters: [Counter: Int] = [:]
+    public init() {}
+    public static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+    public func record(_ metric: Metric, from start: UInt64, to end: UInt64 = RerankPerformance.now()) {
+        guard end >= start else { return }
+        add(metric, milliseconds: Double(end - start) / 1_000_000)
+    }
+    public func add(_ metric: Metric, milliseconds: Double) {
+        guard milliseconds.isFinite, milliseconds >= 0 else { return }
+        lock.lock()
+        series[metric, default: Series()].add(milliseconds)
+        lock.unlock()
+    }
+    public func increment(_ counter: Counter) {
+        lock.lock()
+        counters[counter, default: 0] += 1
+        lock.unlock()
+    }
+    public func counter(_ counter: Counter) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counters[counter, default: 0]
+    }
+    public func summaries() -> [Metric: Summary] {
+        lock.lock()
+        let snapshot = series
+        lock.unlock()
+        return snapshot.mapValues { entry in
+            let sorted = entry.samples.sorted()
+            func percentile(_ p: Double) -> Double? {
+                guard !sorted.isEmpty else { return nil }
+                return sorted[max(0, Int(ceil(p * Double(sorted.count))) - 1)]
+            }
+            return Summary(count: entry.count, retained: sorted.count, p50: percentile(0.5),
+                           p95: percentile(0.95), p99: percentile(0.99), maximum: entry.maximum)
+        }
+    }
+    /// Call from a background diagnostics queue. Contains no request identifiers or input data.
+    public func report() -> String {
+        let values = summaries()
+        let timings = Metric.allCases.compactMap { key -> String? in
+            guard let s = values[key] else { return nil }
+            return "\(key.rawValue) n=\(s.count) retained=\(s.retained) P50=\(s.p50 ?? 0) P95=\(s.p95 ?? 0) P99=\(s.p99 ?? 0) max=\(s.maximum ?? 0) ms"
+        }
+        let counts = Counter.allCases.map { "\($0.rawValue)=\(counter($0))" }
+        return (["window=\(window) cumulative counts/max; percentiles=latest256; sampling=100%"] + timings + counts).joined(separator: "\n")
+    }
+}
+
+/// A single inference's cancellation timestamp. No callbacks or owner references.
+private final class InferenceCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requested: UInt64?
+    private var returned = false
+    func finish() -> (UInt64, UInt64?) {
+        lock.lock()
+        defer { lock.unlock() }
+        returned = true
+        return (RerankPerformance.now(), requested)
+    }
+    func cancel() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard requested == nil, !returned else { return false }
+        requested = RerankPerformance.now()
+        return true
+    }
+    var timestamp: UInt64? { lock.lock(); defer { lock.unlock() }; return requested }
+    var isCancelled: Bool { timestamp != nil }
+}
+
 /// Owns the extension's models. The lock protects only mailbox state; model access, creation
 /// and retirement are confined to the serial worker queue.
 public final class ModelExecutionCoordinator: @unchecked Sendable {
@@ -12,6 +125,7 @@ public final class ModelExecutionCoordinator: @unchecked Sendable {
     private struct Request: Sendable {
         let id: UUID
         let texts: [String]
+        let submitted: UInt64
         let assemble: @Sendable ([Float]) -> [PinyinEngine.Candidate]?
         let deliver: @MainActor @Sendable ([PinyinEngine.Candidate]) -> Void
     }
@@ -19,6 +133,7 @@ public final class ModelExecutionCoordinator: @unchecked Sendable {
     private struct Delivery: Sendable {
         let id: UUID
         let candidates: [PinyinEngine.Candidate]
+        let returned: UInt64
         let apply: @MainActor @Sendable ([PinyinEngine.Candidate]) -> Void
     }
 
@@ -45,6 +160,8 @@ public final class ModelExecutionCoordinator: @unchecked Sendable {
     private var configuration = UUID()
     private var configured: UUID?
     private var ready = false
+    public let performance = RerankPerformance()
+    private var activeCancellation: InferenceCancellation?
     private var latest: UUID?
     private var pending: Request?
     private var delivery: Delivery?
@@ -135,10 +252,11 @@ public final class ModelExecutionCoordinator: @unchecked Sendable {
     ) {
         lock.lock()
         guard binding == identity, ready else { lock.unlock(); return }
-        let retired = invalidateLocked()
+        if pending != nil { performance.increment(.pendingReplaced) }
+        let retired = invalidateLocked(replacingPending: true)
         let id = UUID()
         latest = id
-        pending = Request(id: id, texts: texts, assemble: assemble, deliver: deliver)
+        pending = Request(id: id, texts: texts, submitted: RerankPerformance.now(), assemble: assemble, deliver: deliver)
         schedulePumpLocked()
         lock.unlock()
         withExtendedLifetime(retired) {}
@@ -150,9 +268,12 @@ public final class ModelExecutionCoordinator: @unchecked Sendable {
         return (calls, millis, loadedMemory)
     }
 
-    private func invalidateLocked() -> RetiredWork {
+    private func invalidateLocked(replacingPending: Bool = false) -> RetiredWork {
         // Captures may own references. Release them after unlocking.
         let retired = (pending, delivery)
+        if pending != nil && !replacingPending { performance.increment(.pendingRevoked) }
+        if delivery != nil { performance.increment(.staleDiscarded) }
+        if activeCancellation?.cancel() == true { performance.increment(.runningCancelled) }
         latest = nil
         pending = nil
         delivery = nil
@@ -238,23 +359,44 @@ public final class ModelExecutionCoordinator: @unchecked Sendable {
 
     private func run(_ request: Request) {
         lock.lock()
-        let shouldScore = request.id == latest && ready
+        guard request.id == latest, ready, let scorer else { lock.unlock(); return }
+        let token = InferenceCancellation()
+        activeCancellation = token
+        let start = RerankPerformance.now()
         lock.unlock()
-        guard shouldScore, let scorer else { return }
-        let start = DispatchTime.now().uptimeNanoseconds
-        let scores = scorer.value.score(request.texts)
-        let duration = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        performance.record(.modelQueue, from: request.submitted, to: start)
+        let scores: [Float]?
+        if let cancellable = scorer.value as? CancellableSentenceScorer {
+            scores = cancellable.score(request.texts, isCancelled: { token.isCancelled })
+        } else {
+            scores = scorer.value.score(request.texts)
+        }
+        let (returned, cancelledAt) = token.finish()
+        let duration = Double(returned - start) / 1_000_000
         lock.lock()
+        activeCancellation = nil
         calls += 1
         millis += duration
-        let current = request.id == latest
+        let current = request.id == latest && !token.isCancelled
         lock.unlock()
-        guard current, let scores, let candidates = request.assemble(scores) else { return }
+        performance.record(.inference, from: start, to: returned)
+        if let cancelledAt { performance.record(.cancellationReturn, from: cancelledAt, to: returned) }
+        if let scores, scores.count == request.texts.count, scores.allSatisfy({ $0.isFinite }) {
+            performance.increment(.completedInference)
+            performance.record(.completeInference, from: start, to: returned)
+        } else if scores == nil, cancelledAt != nil {
+            performance.record(.cancelledInference, from: start, to: returned)
+        }
+        guard current else {
+            if scores != nil { performance.increment(.staleDiscarded) }
+            return
+        }
+        guard let scores, let candidates = request.assemble(scores) else { return }
         lock.lock()
         defer { lock.unlock() }
-        guard request.id == latest, ready else { return }
+        guard request.id == latest, ready else { performance.increment(.staleDiscarded); return }
         precondition(delivery == nil)
-        delivery = Delivery(id: request.id, candidates: candidates, apply: request.deliver)
+        delivery = Delivery(id: request.id, candidates: candidates, returned: returned, apply: request.deliver)
         guard !deliveryScheduled else { return }
         deliveryScheduled = true
         DispatchQueue.main.async { [self] in deliverLatest() }
@@ -267,6 +409,9 @@ public final class ModelExecutionCoordinator: @unchecked Sendable {
         delivery = nil
         deliveryScheduled = false
         lock.unlock()
-        if authorized, let outcome { outcome.apply(outcome.candidates) }
+        if authorized, let outcome {
+            performance.record(.modelDelivery, from: outcome.returned)
+            outcome.apply(outcome.candidates)
+        }
     }
 }
