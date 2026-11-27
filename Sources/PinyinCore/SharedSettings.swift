@@ -147,8 +147,12 @@ public enum SharedSettings {
     #endif
 
     public static var adaptiveTouch: Bool {
-        get { flag("adaptiveTouch", default: true) }
+        get { adaptiveTouch(in: defaults) }
         set { defaults.set(newValue, forKey: "adaptiveTouch") }
+    }
+
+    @_spi(Testing) public static func adaptiveTouch(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: "adaptiveTouch") == nil ? false : defaults.bool(forKey: "adaptiveTouch")
     }
 
     /// Who the text goes to: the custom service's address, as a changed one needs a new yes.

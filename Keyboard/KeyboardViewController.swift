@@ -207,6 +207,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         keys.nineKey = SharedSettings.nineKey
         session?.nineKey = SharedSettings.nineKey
         typing.adaptiveEnabled = SharedSettings.adaptiveTouch
+        typing.learner.touchLearningEnabled = SharedSettings.adaptiveTouch
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
         configureStage3Timing()
         #endif

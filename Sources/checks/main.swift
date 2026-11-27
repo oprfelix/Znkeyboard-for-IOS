@@ -8,6 +8,52 @@ func check(_ name: String, _ ok: Bool, _ detail: Any = "") {
     if !ok { failures += 1 }
 }
 
+func touchLearningChecks() {
+    let suiteName = "znkeyboard-checks-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    check("touch learning defaults off without overwriting saved choices",
+          !SharedSettings.adaptiveTouch(in: defaults))
+    defaults.set(true, forKey: "adaptiveTouch")
+    check("touch learning preserves existing enabled choice", SharedSettings.adaptiveTouch(in: defaults))
+    defaults.set(false, forKey: "adaptiveTouch")
+    check("touch learning preserves existing disabled choice", !SharedSettings.adaptiveTouch(in: defaults))
+
+    let model = TouchModel()
+    let language = CharLanguageModel()
+    var now: Int64 = 1
+    let learner = TypingLearner(touchModel: { model }, languageModel: { language }, clock: { now })
+    let xs = (0..<26).map { 20 + Float($0) * 36 }
+    let geometry = KeyGeometry(centersX: xs, centersY: [Float](repeating: 24, count: 26), pitchX: 36, pitchY: 48)
+    model.learn(0, dx: 4, dy: 0, pitchX: 36, pitchY: 48)
+    let retained = model.sampleCount
+    let queued = TypingLearner.Sample(letter: 0, x: xs[0] + 12, y: 24, keys: geometry)
+    learner.onCommitted("a", queued)
+    learner.touchLearningEnabled = false
+    now += 1
+    learner.flush()
+    check("disabling isolates queued touch samples and retains learned model", model.sampleCount == retained)
+
+    let disabledSample = TypingLearner.Sample(letter: 1, x: xs[1], y: 24, keys: geometry)
+    learner.correct(disabledSample, 0)
+    learner.onCommitted("b", disabledSample)
+    learner.flush()
+    check("disabled touch learning ignores correction and confirmation", model.sampleCount == retained)
+    learner.touchLearningEnabled = true
+    learner.onCommitted("a", TypingLearner.Sample(letter: 0, x: xs[0] + 12, y: 24, keys: geometry))
+    learner.flush()
+    check("reenabling resumes touch learning", model.sampleCount > retained)
+
+    let decoder = TouchDecoder(touchModel: { model }, languageModel: { language })
+    let pointX = xs[0] + 14
+    let personalized = decoder.letterCosts(x: pointX, y: 24, keys: geometry, usePersonalizedModel: true)
+    let disabled = decoder.letterCosts(x: pointX, y: 24, keys: geometry, usePersonalizedModel: false)
+    let neutral = TouchDecoder(touchModel: { TouchModel() }, languageModel: { CharLanguageModel() })
+        .letterCosts(x: pointX, y: 24, keys: geometry, usePersonalizedModel: false)
+    check("disabled decoding omits personal offset while retaining base neighbor tolerance",
+          disabled == neutral && disabled[0].isFinite && disabled[1].isFinite && personalized != disabled)
+}
+
 /// Answers every request from [StubProtocol.replies], recording what was sent.
 final class StubProtocol: URLProtocol {
     nonisolated(unsafe) static var replies: [(Int, String)] = []
@@ -1199,6 +1245,7 @@ func realCancellationChecks() {
 }
 
 let arguments = CommandLine.arguments
+touchLearningChecks()
 await aiChecks()
 learningChecks(arguments)
 sessionChecks(arguments)

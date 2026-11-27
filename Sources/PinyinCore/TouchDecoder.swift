@@ -26,6 +26,7 @@ public final class TouchDecoder {
 
     private let touchModel: () -> TouchModel
     private let languageModel: () -> CharLanguageModel
+    private let neutralTouchModel = TouchModel()
 
     public init(touchModel: @escaping () -> TouchModel, languageModel: @escaping () -> CharLanguageModel) {
         self.touchModel = touchModel
@@ -61,8 +62,8 @@ public final class TouchDecoder {
 
     /// How well a touch fits each letter, the best being 0 and those too far +∞, for pinyin to
     /// weigh later against what the letters spell.
-    public func letterCosts(x: Float, y: Float, keys: KeyGeometry) -> [Float] {
-        let model = touchModel()
+    public func letterCosts(x: Float, y: Float, keys: KeyGeometry, usePersonalizedModel: Bool = true) -> [Float] {
+        let model = usePersonalizedModel ? touchModel() : neutralTouchModel
         var costs = [Float](repeating: .infinity, count: TouchModel.letterCount)
         var best = Float.infinity
         for letter in 0..<TouchModel.letterCount {

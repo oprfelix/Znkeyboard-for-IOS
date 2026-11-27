@@ -22,7 +22,7 @@ public final class TypingLearner {
 
     private final class Entry {
         let char: UInt8
-        let sample: Sample?
+        var sample: Sample?
         var time: Int64
 
         init(_ char: UInt8, _ sample: Sample?, _ time: Int64) {
@@ -49,6 +49,14 @@ public final class TypingLearner {
     private var confirmed2 = TypingLearner.space
     private var confirmed1 = TypingLearner.space
     public private(set) var confirmations = 0
+    public var touchLearningEnabled = true {
+        didSet {
+            guard oldValue != touchLearningEnabled, !touchLearningEnabled else { return }
+            // Prevent samples collected while enabled from being learned after a later re-enable.
+            for entry in pending { entry.sample = nil }
+            for entry in deleted { entry.sample = nil }
+        }
+    }
     #if DEBUG || ZN_INTERNAL_PERFORMANCE
     /// Optional timing of touch-model updates; nil in ordinary Debug sessions.
     public var onTouchLearnTime: ((Double) -> Void)?
@@ -102,7 +110,7 @@ public final class TypingLearner {
 
     /// The user took a reading that read [sample]'s tap as [letter].
     public func correct(_ sample: Sample, _ letter: Int) {
-        guard letter != sample.letter, (0..<TouchModel.letterCount).contains(letter) else { return }
+        guard touchLearningEnabled, letter != sample.letter, (0..<TouchModel.letterCount).contains(letter) else { return }
         let keys = sample.keys
         let targetX = keys.centersX[letter], targetY = keys.centersY[letter]
         if abs(sample.x - targetX) > Self.neighbourXPitches * keys.pitchX { return }
@@ -122,7 +130,7 @@ public final class TypingLearner {
     }
 
     private func relabel(_ replaced: Entry, _ replacement: UInt8, _ replacementSample: Sample?, _ now: Int64) {
-        guard let original = replaced.sample, replacement != replaced.char, replacement >= 97, replacement <= 122,
+        guard touchLearningEnabled, let original = replaced.sample, replacement != replaced.char, replacement >= 97, replacement <= 122,
               now - replaced.time <= Self.repairWindow else { return }
         let target = Int(replacement) - 97
         let keys = original.keys
@@ -147,7 +155,7 @@ public final class TypingLearner {
 
     private func confirm(_ entry: Entry) {
         confirmations += 1
-        if let sample = entry.sample, sample.letter == Int(entry.char) - 97 {
+        if touchLearningEnabled, let sample = entry.sample, sample.letter == Int(entry.char) - 97 {
             let letter = sample.correctedLetter >= 0 ? sample.correctedLetter : sample.letter
             let keys = sample.keys
             #if DEBUG || ZN_INTERNAL_PERFORMANCE

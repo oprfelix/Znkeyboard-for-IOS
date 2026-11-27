@@ -507,7 +507,7 @@ final class KeyboardKeysView: UIView {
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
         let costsStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
         #endif
-        let tap = typing.decoder.letterCosts(x: x, y: y, keys: geometry)
+        let tap = typing.decoder.letterCosts(x: x, y: y, keys: geometry, usePersonalizedModel: typing.adaptiveEnabled)
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
         if let onStage3Timing { onStage3Timing(.touchCosts, (CACurrentMediaTime() - costsStarted) * 1000) }
         #endif
