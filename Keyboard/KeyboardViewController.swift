@@ -207,6 +207,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         keys.nineKey = SharedSettings.nineKey
         session?.nineKey = SharedSettings.nineKey
         typing.adaptiveEnabled = SharedSettings.adaptiveTouch
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        configureStage3Timing()
+        #endif
         if engineRules != SharedSettings.fuzzyRules {
             saveLearning()
             loadEngine()
@@ -216,6 +219,26 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         heightConstraint?.constant = keyboardHeight
         updateShift()
     }
+
+    #if DEBUG || ZN_INTERNAL_PERFORMANCE
+    /// The containing app changes this opt-in setting; a reopened keyboard starts a new window.
+    private func configureStage3Timing() {
+        let enabled = SharedSettings.stage3DiagnosticsEnabled
+        guard enabled else {
+            keys.onStage3Timing = nil
+            typing.learner.onTouchLearnTime = nil
+            stage3Timing = nil
+            return
+        }
+        if stage3Timing == nil { stage3Timing = Stage3Timing() }
+        keys.onStage3Timing = { [weak self] metric, milliseconds in
+            self?.stage3Timing?.add(metric, milliseconds: milliseconds)
+        }
+        typing.learner.onTouchLearnTime = { [weak self] milliseconds in
+            self?.stage3Timing?.add(.touchLearn, milliseconds: milliseconds)
+        }
+    }
+    #endif
 
     // MARK: AI 整句排序
 
@@ -438,6 +461,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     // MARK: 性能诊断
 
     private var perf = PerfReport()
+    #if DEBUG || ZN_INTERNAL_PERFORMANCE
+    private var stage3Timing: Stage3Timing?
+    #endif
     private var pausedForHeat = false
 
     private static var phoneIsHot: Bool {
@@ -445,6 +471,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     private func noteKeyTime(_ ms: Double) {
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        stage3Timing?.add(.touchBegin, milliseconds: ms)
+        #endif
         perf.keys += 1
         perf.keyMillis += ms
         perf.keyMax = max(perf.keyMax, ms)
@@ -467,12 +496,17 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
         let baseTimings = session?.performance
         let modelTimings = Self.models.performance
+        let stage3Snapshot = stage3Timing?.snapshot()
         Self.saveQueue.async {
             if let baseTimings { NSLog("ZnKeyboard base software timings\n%@", baseTimings.report()) }
             NSLog("ZnKeyboard AI software timings\n%@", modelTimings.report())
+            if let stage3Snapshot {
+                let report = (["ZnKeyboard Stage 3 touch timings", Stage3Timing.report(stage3Snapshot),
+                               baseTimings?.report() ?? "", modelTimings.report()]).joined(separator: "\n")
+                SharedSettings.appendStage3DiagnosticReport(report)
+            }
         }
         #endif
-
     }
 
     /// Adds what was measured since the last time to the app's 性能诊断 page.

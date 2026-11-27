@@ -128,6 +128,24 @@ public enum SharedSettings {
 
     public static func resetPerf() { defaults.removeObject(forKey: "perfReport") }
 
+    #if DEBUG || ZN_INTERNAL_PERFORMANCE
+    /// Internal diagnostic only. The report contains timing aggregates, never typed text or coordinates.
+    public static var stage3DiagnosticsEnabled: Bool {
+        get { defaults.bool(forKey: "znStage3Timing") }
+        set { defaults.set(newValue, forKey: "znStage3Timing") }
+    }
+
+    public static var stage3DiagnosticReport: String { defaults.string(forKey: "znStage3Report") ?? "" }
+
+    public static func appendStage3DiagnosticReport(_ report: String) {
+        let old = stage3DiagnosticReport
+        let joined = old.isEmpty ? report : old + "\n\n" + report
+        defaults.set(String(joined.suffix(64_000)), forKey: "znStage3Report")
+    }
+
+    public static func resetStage3DiagnosticReport() { defaults.removeObject(forKey: "znStage3Report") }
+    #endif
+
     public static var adaptiveTouch: Bool {
         get { flag("adaptiveTouch", default: true) }
         set { defaults.set(newValue, forKey: "adaptiveTouch") }

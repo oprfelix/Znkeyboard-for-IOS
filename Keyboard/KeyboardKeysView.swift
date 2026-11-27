@@ -91,6 +91,9 @@ final class KeyboardKeysView: UIView {
     var onKey: ((Key) -> Void)?
     /// How long a touch took to handle on the main thread, in ms, for the 性能诊断 page.
     var onKeyTime: ((Double) -> Void)?
+    #if DEBUG || ZN_INTERNAL_PERFORMANCE
+    var onStage3Timing: ((Stage3Timing.Metric, Double) -> Void)?
+    #endif
     /// How long the system held each touch before the keyboard got it, in milliseconds.
     var onDeliveryTime: ((Double) -> Void)?
     var onGlobe: ((UIView, UIEvent) -> Void)?
@@ -501,12 +504,24 @@ final class KeyboardKeysView: UIView {
     private func resolve(_ cell: KeyCell, _ point: CGPoint) -> (cell: KeyCell, tap: [Float]?, sample: TypingLearner.Sample?) {
         guard let typing, let geometry, let geometric = Self.letterIndex(cell) else { return (cell, nil, nil) }
         let x = Float(point.x), y = Float(point.y)
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let costsStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
+        #endif
         let tap = typing.decoder.letterCosts(x: x, y: y, keys: geometry)
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        if let onStage3Timing { onStage3Timing(.touchCosts, (CACurrentMediaTime() - costsStarted) * 1000) }
+        #endif
         guard typing.adaptiveEnabled else { return (cell, tap, nil) }
         // Near a key's centre it is that key (the decoder's anchor); towards its edge or between
         // keys, where a broad fingertip lands as often as not, the key is weighed against its
         // neighbours with where this hand tends to land and what the letters before suggest.
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let decodeStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
+        #endif
         let letter = typing.decoder.decode(x: x, y: y, geometricLetter: geometric, keys: geometry, previous2: typing.learner.previous2, previous1: typing.learner.previous1, useLanguageModel: true)
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        if let onStage3Timing { onStage3Timing(.touchDecode, (CACurrentMediaTime() - decodeStarted) * 1000) }
+        #endif
         return (letterCells[letter] ?? cell, tap, TypingLearner.Sample(letter: letter, x: x, y: y, keys: geometry))
     }
 
@@ -735,7 +750,13 @@ final class KeyboardKeysView: UIView {
         keepDisplayFast()
         flushSpace()
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            let layoutStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
+            #endif
             layoutIfNeeded()
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            if let onStage3Timing { onStage3Timing(.layout, (CACurrentMediaTime() - layoutStarted) * 1000) }
+            #endif
             let point = touch.location(in: self)
             guard let nearest = cell(at: point) else { continue }
             let (cell, tap, sample) = resolve(nearest, point)
@@ -747,7 +768,13 @@ final class KeyboardKeysView: UIView {
             showPopup(over: cell)
             // The pressed key and its bubble go to the screen now, before the letter's work
             // (candidates, the field), so a touch shows at once however long that takes.
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            let flushStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
+            #endif
             CATransaction.flush()
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            if let onStage3Timing { onStage3Timing(.transactionFlush, (CACurrentMediaTime() - flushStarted) * 1000) }
+            #endif
             // The key is settled as the finger lands, so the letter need not wait for it to lift.
             // Space waits: held down, it moves the caret instead.
             if case .key(.language) = cell.action { beginLanguageHold(touch, cell) }
@@ -861,12 +888,24 @@ final class KeyboardKeysView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let endedStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
+        #endif
         finish(touches, event)
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        if let onStage3Timing { onStage3Timing(.touchEnd, (CACurrentMediaTime() - endedStarted) * 1000) }
+        #endif
     }
 
     /// iOS cancels a touch when a system gesture claims it; the key was still pressed.
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let cancelledStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
+        #endif
         finish(touches, event)
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        if let onStage3Timing { onStage3Timing(.touchEnd, (CACurrentMediaTime() - cancelledStarted) * 1000) }
+        #endif
     }
 
     private func finish(_ touches: Set<UITouch>, _ event: UIEvent?) {
@@ -881,3 +920,64 @@ final class KeyboardKeysView: UIView {
         point.y >= -Self.hitOverhang && point.y < bounds.height && point.x >= 0 && point.x < bounds.width
     }
 }
+
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+/// Opt-in, text-free Stage 3 timings. Only the main thread writes; reporting sorts a value snapshot off it.
+final class Stage3Timing {
+    enum Metric: String, CaseIterable {
+        case touchBegin, touchEnd, layout, transactionFlush, touchCosts, touchDecode, touchLearn
+    }
+
+    struct Entry: Sendable {
+        let name: String
+        let count: Int
+        let maximum: Double
+        let samples: [Double]
+    }
+
+    struct Snapshot: Sendable {
+        let window: String
+        let entries: [Entry]
+    }
+
+    private struct Series {
+        var samples: [Double] = []
+        var count = 0
+        var cursor = 0
+        var maximum = 0.0
+
+        mutating func add(_ milliseconds: Double) {
+            count += 1
+            maximum = max(maximum, milliseconds)
+            if samples.count < 256 { samples.append(milliseconds) }
+            else { samples[cursor] = milliseconds; cursor = (cursor + 1) % 256 }
+        }
+    }
+
+    private let window = UUID().uuidString
+    private var series: [Metric: Series] = [:]
+
+    func add(_ metric: Metric, milliseconds: Double) {
+        guard milliseconds.isFinite, milliseconds >= 0 else { return }
+        series[metric, default: Series()].add(milliseconds)
+    }
+
+    func snapshot() -> Snapshot {
+        Snapshot(window: window, entries: Metric.allCases.compactMap { metric in
+            guard let value = series[metric] else { return nil }
+            return Entry(name: metric.rawValue, count: value.count, maximum: value.maximum, samples: value.samples)
+        })
+    }
+
+    static func report(_ snapshot: Snapshot) -> String {
+        let lines = snapshot.entries.map { entry in
+            let sorted = entry.samples.sorted()
+            func percentile(_ fraction: Double) -> Double {
+                sorted[max(0, Int(ceil(fraction * Double(sorted.count))) - 1)]
+            }
+            return "\(entry.name) n=\(entry.count) retained=\(sorted.count) P50=\(percentile(0.5)) P95=\(percentile(0.95)) P99=\(percentile(0.99)) max=\(entry.maximum) ms"
+        }
+        return (["window=\(snapshot.window) cumulative counts/max; percentiles=latest256"] + lines).joined(separator: "\n")
+    }
+}
+#endif

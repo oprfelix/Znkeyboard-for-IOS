@@ -624,11 +624,31 @@ struct KeyboardPage: View {
 /// What the keyboard measured while typing: a screenshot of it says where a slow keyboard's time goes.
 struct PerfView: View {
     @State private var report = SharedSettings.perfReport
+    #if DEBUG || ZN_INTERNAL_PERFORMANCE
+    @State private var stage3Enabled = SharedSettings.stage3DiagnosticsEnabled
+    @State private var stage3Report = SharedSettings.stage3DiagnosticReport
+    #endif
 
     private static let thermal = ["正常", "略热", "偏热，已降频", "过热"]
 
     var body: some View {
         List {
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            Section("内部性能采样") {
+                Toggle("采集详细耗时", isOn: $stage3Enabled)
+                    .onChange(of: stage3Enabled) { value in SharedSettings.stage3DiagnosticsEnabled = value }
+                Text("切换后重新打开键盘；收起键盘或停顿数秒后刷新本页。仅保存有界耗时统计，不保存输入内容或触摸坐标。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("刷新采样结果") { stage3Report = SharedSettings.stage3DiagnosticReport }
+                if !stage3Report.isEmpty {
+                    ShareLink("导出诊断文本", item: stage3Report)
+                    Button("清除采样结果", role: .destructive) {
+                        SharedSettings.resetStage3DiagnosticReport()
+                        stage3Report = ""
+                    }
+                }
+            }
+            #endif
             Section {
                 row("按键次数", "\(report.keys)")
                 row("每次按键平均", ms(report.keys > 0 ? report.keyMillis / Double(report.keys) : 0))
@@ -675,7 +695,13 @@ struct PerfView: View {
             }
         }
         .navigationTitle("性能诊断")
-        .onAppear { report = SharedSettings.perfReport }
+        .onAppear {
+            report = SharedSettings.perfReport
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            stage3Enabled = SharedSettings.stage3DiagnosticsEnabled
+            stage3Report = SharedSettings.stage3DiagnosticReport
+            #endif
+        }
     }
 
     private func row(_ title: String, _ value: String) -> some View {

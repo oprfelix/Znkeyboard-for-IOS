@@ -49,6 +49,10 @@ public final class TypingLearner {
     private var confirmed2 = TypingLearner.space
     private var confirmed1 = TypingLearner.space
     public private(set) var confirmations = 0
+    #if DEBUG || ZN_INTERNAL_PERFORMANCE
+    /// Optional timing of touch-model updates; nil in ordinary Debug sessions.
+    public var onTouchLearnTime: ((Double) -> Void)?
+    #endif
 
     public init(touchModel: @escaping () -> TouchModel, languageModel: @escaping () -> CharLanguageModel, clock: @escaping () -> Int64) {
         self.touchModel = touchModel
@@ -108,7 +112,13 @@ public final class TypingLearner {
             return
         }
         confirmations += 1
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let started = onTouchLearnTime == nil ? nil : RerankPerformance.now()
+        #endif
         touchModel().learn(letter, dx: sample.x - targetX, dy: sample.y - targetY, pitchX: keys.pitchX, pitchY: keys.pitchY)
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        if let started { onTouchLearnTime?(Double(RerankPerformance.now() - started) / 1_000_000) }
+        #endif
     }
 
     private func relabel(_ replaced: Entry, _ replacement: UInt8, _ replacementSample: Sample?, _ now: Int64) {
@@ -126,7 +136,13 @@ public final class TypingLearner {
            abs(again.y - original.y) < Self.sameSpotFraction * keys.pitchY,
            again.letter == original.letter { return }
         confirmations += 1
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let started = onTouchLearnTime == nil ? nil : RerankPerformance.now()
+        #endif
         touchModel().learn(target, dx: original.x - targetX, dy: original.y - targetY, pitchX: keys.pitchX, pitchY: keys.pitchY)
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        if let started { onTouchLearnTime?(Double(RerankPerformance.now() - started) / 1_000_000) }
+        #endif
     }
 
     private func confirm(_ entry: Entry) {
@@ -134,7 +150,13 @@ public final class TypingLearner {
         if let sample = entry.sample, sample.letter == Int(entry.char) - 97 {
             let letter = sample.correctedLetter >= 0 ? sample.correctedLetter : sample.letter
             let keys = sample.keys
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            let started = onTouchLearnTime == nil ? nil : RerankPerformance.now()
+            #endif
             touchModel().learn(letter, dx: sample.x - keys.centersX[letter], dy: sample.y - keys.centersY[letter], pitchX: keys.pitchX, pitchY: keys.pitchY)
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            if let started { onTouchLearnTime?(Double(RerankPerformance.now() - started) / 1_000_000) }
+            #endif
             sample.confirmed = true
         }
         if entry.char != Self.space || confirmed1 != Self.space {
