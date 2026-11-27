@@ -93,6 +93,7 @@ final class KeyboardKeysView: UIView {
     var onKeyTime: ((Double) -> Void)?
     #if DEBUG || ZN_INTERNAL_PERFORMANCE
     var onStage3Timing: ((Stage3Timing.Metric, Double) -> Void)?
+    var onStage3Timeline: ((String, TimeInterval) -> Void)?
     #endif
     /// How long the system held each touch before the keyboard got it, in milliseconds.
     var onDeliveryTime: ((Double) -> Void)?
@@ -743,10 +744,25 @@ final class KeyboardKeysView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let began = CACurrentMediaTime()
-        defer { onKeyTime?((CACurrentMediaTime() - began) * 1000) }
-        // A touch's timestamp is when the finger landed, on the same clock as CACurrentMediaTime.
-        for touch in touches { onDeliveryTime?(max(0, began - touch.timestamp) * 1000) }
+        // UITouch.timestamp is seconds since system startup; use that same monotonic clock here.
+        let began = ProcessInfo.processInfo.systemUptime
+        defer {
+            let ended = ProcessInfo.processInfo.systemUptime
+            onKeyTime?((ended - began) * 1000)
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            if onStage3Timing != nil { onStage3Timeline?("touchesBegan.end", ended) }
+            #endif
+        }
+        #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        if onStage3Timing != nil { onStage3Timeline?("touchesBegan", began) }
+        #endif
+        for touch in touches {
+            let delivery = max(0, began - touch.timestamp)
+            onDeliveryTime?(delivery * 1000)
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            if let onStage3Timing { onStage3Timing(.touchDelivery, delivery * 1000) }
+            #endif
+        }
         keepDisplayFast()
         flushSpace()
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
@@ -773,6 +789,13 @@ final class KeyboardKeysView: UIView {
             #endif
             presses.append((touch, cell))
             setPressed(cell, true)
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            if let onStage3Timing {
+                let pressedAt = ProcessInfo.processInfo.systemUptime
+                onStage3Timing(.touchToPressed, max(0, pressedAt - began) * 1000)
+                onStage3Timeline?("setPressed", pressedAt)
+            }
+            #endif
             haptics?.impactOccurred()
             haptics?.prepare()
             if playsSound { AudioServicesPlaySystemSound(1104) }
@@ -936,7 +959,8 @@ final class KeyboardKeysView: UIView {
 /// Opt-in, text-free Stage 3 timings. Only the main thread writes; reporting sorts a value snapshot off it.
 final class Stage3Timing {
     enum Metric: String, CaseIterable {
-        case touchBegin, touchEnd, layout, transactionFlush, hitAndSelection, touchCosts, touchDecode, touchLearn
+        case touchBegin, touchEnd, touchDelivery, touchToPressed, layout, transactionFlush
+        case hitAndSelection, touchCosts, touchDecode, touchLearn
     }
 
     struct Entry: Sendable {
@@ -949,6 +973,12 @@ final class Stage3Timing {
     struct Snapshot: Sendable {
         let window: String
         let entries: [Entry]
+        let timeline: [TimelineEntry]
+    }
+
+    struct TimelineEntry: Sendable {
+        let event: String
+        let uptime: TimeInterval
     }
 
     private struct Series {
@@ -967,17 +997,35 @@ final class Stage3Timing {
 
     private let window = UUID().uuidString
     private var series: [Metric: Series] = [:]
+    private struct TimelineMark {
+        let event: String
+        let uptime: TimeInterval
+    }
+    private var timeline: [TimelineMark] = []
+    private var nextTimelineIndex = 0
+    private let maxTimelineMarks = 512
 
     func add(_ metric: Metric, milliseconds: Double) {
         guard milliseconds.isFinite, milliseconds >= 0 else { return }
         series[metric, default: Series()].add(milliseconds)
     }
 
+    func mark(_ event: String, at uptime: TimeInterval) {
+        guard uptime.isFinite, uptime >= 0 else { return }
+        let mark = TimelineMark(event: event, uptime: uptime)
+        if timeline.count < maxTimelineMarks {
+            timeline.append(mark)
+        } else {
+            timeline[nextTimelineIndex] = mark
+            nextTimelineIndex = (nextTimelineIndex + 1) % maxTimelineMarks
+        }
+    }
+
     func snapshot() -> Snapshot {
         Snapshot(window: window, entries: Metric.allCases.compactMap { metric in
             guard let value = series[metric] else { return nil }
             return Entry(name: metric.rawValue, count: value.count, maximum: value.maximum, samples: value.samples)
-        })
+        }, timeline: timeline.map { TimelineEntry(event: $0.event, uptime: $0.uptime) })
     }
 
     static func report(_ snapshot: Snapshot) -> String {
@@ -988,7 +1036,11 @@ final class Stage3Timing {
             }
             return "\(entry.name) n=\(entry.count) retained=\(sorted.count) P50=\(percentile(0.5)) P95=\(percentile(0.95)) P99=\(percentile(0.99)) max=\(entry.maximum) ms"
         }
-        return (["window=\(snapshot.window) cumulative counts/max; percentiles=latest256"] + lines).joined(separator: "\n")
+        let marks = snapshot.timeline.sorted { $0.uptime < $1.uptime }.map {
+            "timeline uptime=\($0.uptime) event=\($0.event)"
+        }
+        return (["window=\(snapshot.window) cumulative counts/max; percentiles=latest256",
+                 "timeline clock=systemUptime retained=\(marks.count)"] + lines + marks).joined(separator: "\n")
     }
 }
 #endif

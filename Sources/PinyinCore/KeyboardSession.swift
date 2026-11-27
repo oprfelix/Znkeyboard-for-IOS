@@ -139,6 +139,10 @@ public final class KeyboardSession {
     /// How long the engine took per reading, for the app's 性能诊断 page.
     private let decodeTimes = DecodeTimes()
     public let performance = RerankPerformance()
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+    /// Optional text-free timeline callback, configured only when internal diagnostics are enabled.
+    public var onDiagnosticTimeline: ((String, TimeInterval) -> Void)?
+#endif
     /// How long typing must pause before AI 整句排序 runs.
     private static let rankPause: TimeInterval = 0.1
     /// The newest letters whose candidates are not in yet.
@@ -931,6 +935,11 @@ public final class KeyboardSession {
     /// Called only where changed() actually requests presentation. settle prepares candidates
     /// for a synchronous caller and records its separate readiness metric instead.
     private func applyBase(_ reading: Reading, job: Job) {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let timeline = onDiagnosticTimeline
+        timeline?("baseApply.begin", ProcessInfo.processInfo.systemUptime)
+        defer { timeline?("baseApply.end", ProcessInfo.processInfo.systemUptime) }
+#endif
         let received = RerankPerformance.now()
         let requestsPresentation = attached && onChange != nil
         show(reading, jobID: job.id)

@@ -227,13 +227,21 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         let enabled = SharedSettings.stage3DiagnosticsEnabled
         guard enabled else {
             keys.onStage3Timing = nil
+            keys.onStage3Timeline = nil
             typing.learner.onTouchLearnTime = nil
+            session?.onDiagnosticTimeline = nil
             stage3Timing = nil
             return
         }
         if stage3Timing == nil { stage3Timing = Stage3Timing() }
         keys.onStage3Timing = { [weak self] metric, milliseconds in
             self?.stage3Timing?.add(metric, milliseconds: milliseconds)
+        }
+        keys.onStage3Timeline = { [weak self] event, uptime in
+            self?.stage3Timing?.mark(event, at: uptime)
+        }
+        session?.onDiagnosticTimeline = { [weak self] event, uptime in
+            self?.stage3Timing?.mark(event, at: uptime)
         }
         typing.learner.onTouchLearnTime = { [weak self] milliseconds in
             self?.stage3Timing?.add(.touchLearn, milliseconds: milliseconds)
@@ -340,6 +348,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         grid.cancelCandidateInteraction()
         let current = KeyboardSession(lexicon: lexicon, learner: learner, english: english, target: self, decodesInBackground: true, touchLearner: typing.learner)
         session = current
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        configureStage3Timing()
+#endif
         attachSession(current)
         savedClock = learner.data.clock
         if wasBound { bindSessionModel() }
