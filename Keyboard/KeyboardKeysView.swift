@@ -758,8 +758,19 @@ final class KeyboardKeysView: UIView {
             if let onStage3Timing { onStage3Timing(.layout, (CACurrentMediaTime() - layoutStarted) * 1000) }
             #endif
             let point = touch.location(in: self)
-            guard let nearest = cell(at: point) else { continue }
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            let hitStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
+            #endif
+            guard let nearest = cell(at: point) else {
+                #if DEBUG || ZN_INTERNAL_PERFORMANCE
+                if let onStage3Timing { onStage3Timing(.hitAndSelection, (CACurrentMediaTime() - hitStarted) * 1000) }
+                #endif
+                continue
+            }
             let (cell, tap, sample) = resolve(nearest, point)
+            #if DEBUG || ZN_INTERNAL_PERFORMANCE
+            if let onStage3Timing { onStage3Timing(.hitAndSelection, (CACurrentMediaTime() - hitStarted) * 1000) }
+            #endif
             presses.append((touch, cell))
             setPressed(cell, true)
             haptics?.impactOccurred()
@@ -925,7 +936,7 @@ final class KeyboardKeysView: UIView {
 /// Opt-in, text-free Stage 3 timings. Only the main thread writes; reporting sorts a value snapshot off it.
 final class Stage3Timing {
     enum Metric: String, CaseIterable {
-        case touchBegin, touchEnd, layout, transactionFlush, touchCosts, touchDecode, touchLearn
+        case touchBegin, touchEnd, layout, transactionFlush, hitAndSelection, touchCosts, touchDecode, touchLearn
     }
 
     struct Entry: Sendable {
