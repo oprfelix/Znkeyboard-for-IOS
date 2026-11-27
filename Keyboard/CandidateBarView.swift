@@ -111,10 +111,11 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         scroller.onTouchCancel = scroller.onTouchUp
         fixWidth = fix.widthAnchor.constraint(equalToConstant: 0)
         fixWidth.isActive = true
-        // A plain 译 in a thin box, in the text's colour like the ▾ beside it: a blue icon stood out.
+        // A plain 译 glyph in the blue used by the translate control.
         quickTranslate.setImage(Self.yiGlyph(), for: .normal)
         quickTranslate.tintColor = .systemBlue
         quickTranslate.hitOutset = .zero
+        quickTranslate.backgroundColor = .clear
         quickTranslate.accessibilityLabel = "翻译"
         quickTranslate.addTarget(self, action: #selector(quickTranslateTapped), for: .touchUpInside)
         quickTranslate.translatesAutoresizingMaskIntoConstraints = false
@@ -122,9 +123,6 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         quickTranslateWidth = quickTranslate.widthAnchor.constraint(equalToConstant: 0)
         quickTranslateWidth.isActive = true
         quickTranslate.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        quickTranslate.layer.cornerRadius = 10
-        quickTranslate.backgroundColor = SlantedButton.fill
-        quickTranslate.clipsToBounds = true
         fix.titleLabel?.font = .systemFont(ofSize: 15)
         fix.setTitleColor(.label, for: .normal)
         fix.addTarget(self, action: #selector(fixTapped), for: .touchUpInside)
@@ -238,7 +236,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
             divider.heightAnchor.constraint(equalToConstant: 26),
             quickTranslate.trailingAnchor.constraint(equalTo: divider.leadingAnchor),
             quickTranslate.centerYAnchor.constraint(equalTo: scroller.centerYAnchor),
-            quickTranslate.heightAnchor.constraint(equalToConstant: 34),
+            quickTranslate.heightAnchor.constraint(equalToConstant: 44),
             fix.trailingAnchor.constraint(equalTo: quickTranslate.leadingAnchor, constant: -2),
             fix.centerYAnchor.constraint(equalTo: scroller.centerYAnchor),
             scroller.trailingAnchor.constraint(equalTo: fix.leadingAnchor, constant: -4),
