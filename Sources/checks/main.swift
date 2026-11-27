@@ -12,6 +12,17 @@ func touchLearningChecks() {
     let suiteName = "znkeyboard-checks-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!
     defer { defaults.removePersistentDomain(forName: suiteName) }
+    check("key sound defaults off", !SharedSettings.flag("keySound", default: false, in: defaults))
+    check("key popup defaults off", !SharedSettings.flag("keyPopup", default: false, in: defaults))
+    check("haptics remain enabled for lighter feedback", SharedSettings.flag("haptics", default: true, in: defaults))
+    defaults.set(true, forKey: "keySound")
+    defaults.set(true, forKey: "keyPopup")
+    check("key sound preserves explicit enabled choice", SharedSettings.flag("keySound", default: false, in: defaults))
+    check("key popup preserves explicit enabled choice", SharedSettings.flag("keyPopup", default: false, in: defaults))
+    defaults.set(false, forKey: "keySound")
+    defaults.set(false, forKey: "keyPopup")
+    check("key sound preserves explicit disabled choice", !SharedSettings.flag("keySound", default: false, in: defaults))
+    check("key popup preserves explicit disabled choice", !SharedSettings.flag("keyPopup", default: false, in: defaults))
     check("touch learning defaults off without overwriting saved choices",
           !SharedSettings.adaptiveTouch(in: defaults))
     defaults.set(true, forKey: "adaptiveTouch")

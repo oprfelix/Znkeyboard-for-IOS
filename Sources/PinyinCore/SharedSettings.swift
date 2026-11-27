@@ -53,6 +53,10 @@ public enum SharedSettings {
     }
 
     private static func flag(_ key: String, default value: Bool) -> Bool {
+        flag(key, default: value, in: defaults)
+    }
+
+    @_spi(Testing) public static func flag(_ key: String, default value: Bool, in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
     }
 
@@ -79,7 +83,7 @@ public enum SharedSettings {
     }
 
     public static var keyPopupEnabled: Bool {
-        get { flag("keyPopup", default: true) }
+        get { flag("keyPopup", default: false) }
         set { defaults.set(newValue, forKey: "keyPopup") }
     }
 

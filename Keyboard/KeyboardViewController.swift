@@ -197,7 +197,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         if hasFullAccess { SharedSettings.keyboardHasFullAccess = true }
         var haptics: UIImpactFeedbackGenerator?
         if hasFullAccess, SharedSettings.hapticsEnabled {
-            haptics = UIImpactFeedbackGenerator(style: .medium)
+            haptics = UIImpactFeedbackGenerator(style: .light)
             haptics?.prepare()
         }
         keys.haptics = haptics
