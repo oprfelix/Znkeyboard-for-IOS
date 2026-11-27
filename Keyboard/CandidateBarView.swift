@@ -66,6 +66,9 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     private var expandShownUp: Bool?
     private var buttons: [UIButton] = []
     private var items: [String] = []
+    private var presentedFixTitle: String?
+    private var presentedTranslatable = false
+    private var presentationGeneration: UInt64 = 0
     private var selectedItem: Int?
     private var placed = 0
     private var rowEnd: CGFloat = 0
@@ -110,13 +113,18 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         fixWidth.isActive = true
         // A plain 译 in a thin box, in the text's colour like the ▾ beside it: a blue icon stood out.
         quickTranslate.setImage(Self.yiGlyph(), for: .normal)
-        quickTranslate.tintColor = .label
+        quickTranslate.tintColor = .systemBlue
+        quickTranslate.hitOutset = .zero
         quickTranslate.accessibilityLabel = "翻译"
         quickTranslate.addTarget(self, action: #selector(quickTranslateTapped), for: .touchUpInside)
         quickTranslate.translatesAutoresizingMaskIntoConstraints = false
         addSubview(quickTranslate)
         quickTranslateWidth = quickTranslate.widthAnchor.constraint(equalToConstant: 0)
         quickTranslateWidth.isActive = true
+        quickTranslate.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        quickTranslate.layer.cornerRadius = 10
+        quickTranslate.backgroundColor = SlantedButton.fill
+        quickTranslate.clipsToBounds = true
         fix.titleLabel?.font = .systemFont(ofSize: 15)
         fix.setTitleColor(.label, for: .normal)
         fix.addTarget(self, action: #selector(fixTapped), for: .touchUpInside)
@@ -243,9 +251,16 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     /// [translatable]: the 文A shows beside the candidates.
     func show(label text: String, items: [String], fixTitle: String?, expanded: Bool, selected: Int? = nil, translatable: Bool = false) {
         selectedItem = selected
-        quickTranslate.isHidden = !translatable
-        let translateWidth: CGFloat = translatable ? 28 : 0
+        let geometryChanged = self.items != items || presentedFixTitle != fixTitle || presentedTranslatable != translatable
+        if geometryChanged {
+            presentationGeneration &+= 1
+            cancelPress()
+        }
+        presentedFixTitle = fixTitle
+        presentedTranslatable = translatable
+        let translateWidth: CGFloat = translatable ? 44 : 0
         if quickTranslateWidth.constant != translateWidth { quickTranslateWidth.constant = translateWidth }
+        quickTranslate.isHidden = !translatable
         tools.isHidden = true
         label.isHidden = false
         scroller.isHidden = false
@@ -452,25 +467,35 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     }
 
     private func itemIndex(at x: CGFloat) -> Int? {
-        buttons.prefix(placed).firstIndex { $0.frame.minX <= x && x < $0.frame.maxX + 2 }
+        let count = min(placed, items.count)
+        guard count > 0, scroller.bounds.contains(CGPoint(x: x, y: scroller.bounds.midY)) else { return nil }
+        for index in 0..<count {
+            let button = buttons[index]
+            let lower: CGFloat = index == 0
+                ? button.frame.minX
+                : (buttons[index - 1].frame.maxX + button.frame.minX) / 2
+            let upper: CGFloat = index + 1 == count
+                ? button.frame.maxX
+                : (button.frame.maxX + buttons[index + 1].frame.minX) / 2
+            if lower <= x && x < upper { return index }
+        }
+        return nil
     }
 
     private func pressItem(at point: CGPoint) {
-        releaseItem()
-        let previous = completePress
-        completePress = nil
+        cancelPress()
         pressID = UUID()
         // Acquire the new protection before releasing a deceleration interrupted by this touch.
         let replacement = onScrollStart?()
         let interrupted = finishScroll
         finishScroll = replacement
         interrupted?()
-        guard let index = itemIndex(at: point.x), index < items.count else {
-            previous?(false)
-            return
-        }
-        completePress = onPress?(index)
-        previous?(false)
+        guard let index = itemIndex(at: point.x), index < items.count,
+              let completion = onPress?(index) else { return }
+        completePress = completion
+        capturedIndex = index
+        capturedItem = items[index]
+        capturedGeneration = presentationGeneration
         let button = buttons[index]
         if index != selectedItem {
             button.backgroundColor = KeyboardKeysView.pressedKey.withAlphaComponent(0.55)
@@ -485,9 +510,26 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
 
     private func finishPress(picked: Bool) {
         let completion = completePress
+        let isCurrent = capturedGeneration == presentationGeneration &&
+            capturedIndex.map { items.indices.contains($0) && items[$0] == capturedItem } == true
         completePress = nil
-        completion?(picked)
+        capturedIndex = nil
+        capturedItem = nil
+        completion?(picked && isCurrent && !scroller.isDragging && !scroller.isDecelerating)
         if !scroller.isDragging && !scroller.isDecelerating { endScroll() }
+    }
+
+    private var capturedIndex: Int?
+    private var capturedItem: String?
+    private var capturedGeneration: UInt64 = 0
+
+    private func cancelPress() {
+        releaseItem()
+        let completion = completePress
+        completePress = nil
+        capturedIndex = nil
+        capturedItem = nil
+        completion?(false)
     }
 
     private func endScroll() {
@@ -497,8 +539,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     }
 
     func cancelCandidateInteraction() {
-        releaseItem()
-        finishPress(picked: false)
+        cancelPress()
         endScroll()
     }
 
@@ -536,7 +577,7 @@ final class SlantedButton: UIButton {
     static let slant: CGFloat = 10
     private let shape = CAShapeLayer()
     /// Opaque, so the shadow falls on the lower layer and not through this one.
-    private static let fill = UIColor { $0.userInterfaceStyle == .dark
+    fileprivate static let fill = UIColor { $0.userInterfaceStyle == .dark
         ? UIColor(red: 0.14, green: 0.27, blue: 0.45, alpha: 1)
         : UIColor(red: 0.80, green: 0.89, blue: 1.0, alpha: 1) }
 
