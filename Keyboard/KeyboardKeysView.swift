@@ -92,8 +92,12 @@ final class KeyboardKeysView: UIView {
     /// How long a touch took to handle on the main thread, in ms, for the 性能诊断 page.
     var onKeyTime: ((Double) -> Void)?
     #if DEBUG || ZN_INTERNAL_PERFORMANCE
-    var onStage3Timing: ((Stage3Timing.Metric, Double) -> Void)?
-    var onStage3Timeline: ((String, TimeInterval) -> Void)?
+    var onStage3Timing: ((Stage3Timing.Metric, Double) -> Void)? {
+        didSet { updateDiagnosticWindowState() }
+    }
+    var onStage3Timeline: ((String, TimeInterval) -> Void)? {
+        didSet { updateDiagnosticWindowState() }
+    }
     #endif
     /// How long the system held each touch before the keyboard got it, in milliseconds.
     var onDeliveryTime: ((Double) -> Void)?
@@ -166,12 +170,15 @@ final class KeyboardKeysView: UIView {
     private var caretX: CGFloat = 0
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
     /// Only populated while the existing opt-in diagnostics callbacks are installed.
-    private var diagnosticTotals = Array(repeating: 0, count: 14)
+    // 0...13 retain the original Build 44 fields; 14...17 are P0 touch lifecycle metrics.
+    private var diagnosticTotals = Array(repeating: 0, count: 18)
     private var diagnosticBins = Array(repeating: 0, count: 16)
     private var diagnosticTouches: [ObjectIdentifier: DiagnosticTouch] = [:]
     private var diagnosticTouchIDs: [UInt64: ObjectIdentifier] = [:]
+    private var activeDiagnosticTouchIDs: Set<ObjectIdentifier> = []
     private var nextDiagnosticID: UInt64 = 0
     private var lastDiagnosticGeometrySignature: Int?
+    private var diagnosticWindowActive = false
 
     private struct DiagnosticTouch {
         let id: UInt64
@@ -186,6 +193,21 @@ final class KeyboardKeysView: UIView {
         var actionHandlerMissing: Bool = false
         var phaseAtCancel: String? = nil
         var contextAtCancel: String? = nil
+    }
+
+    private func updateDiagnosticWindowState() {
+        let enabled = onStage3Timing != nil || onStage3Timeline != nil
+        guard enabled != diagnosticWindowActive else { return }
+        diagnosticWindowActive = enabled
+        guard enabled else { return }
+        // Start a fresh counter window when opt-in diagnostics turn on. UIKit touch work is
+        // main-thread confined, so this reset and the touch counters need no lock.
+        diagnosticTotals = Array(repeating: 0, count: 18)
+        diagnosticBins = Array(repeating: 0, count: 16)
+        diagnosticTouches.removeAll(keepingCapacity: true)
+        diagnosticTouchIDs.removeAll(keepingCapacity: true)
+        activeDiagnosticTouchIDs.removeAll(keepingCapacity: true)
+        lastDiagnosticGeometrySignature = nil
     }
 #endif
 
@@ -251,8 +273,11 @@ final class KeyboardKeysView: UIView {
 
     private func rebuild() {
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
-        if !diagnosticTouches.isEmpty {
+        if diagnosticWindowActive, !diagnosticTouches.isEmpty {
             diagnosticTotals[10] += 1
+        }
+        if diagnosticWindowActive, !presses.isEmpty {
+            diagnosticTotals[17] += 1
         }
 #endif
         cells.forEach { $0.removeFromSuperview() }
@@ -1043,7 +1068,16 @@ final class KeyboardKeysView: UIView {
 
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
     private func beginDiagnosticTouch(_ touch: UITouch) -> UInt64? {
-        guard onStage3Timeline != nil || onStage3Timing != nil else { return nil }
+        guard diagnosticWindowActive else { return nil }
+        let key = ObjectIdentifier(touch)
+        // A duplicate began callback must not inflate the active count or overlap count.
+        if activeDiagnosticTouchIDs.contains(key) {
+            return diagnosticTouches[key]?.id
+        }
+        if !activeDiagnosticTouchIDs.isEmpty { diagnosticTotals[16] += 1 }
+        activeDiagnosticTouchIDs.insert(key)
+        diagnosticTotals[14] = activeDiagnosticTouchIDs.count
+        diagnosticTotals[15] = max(diagnosticTotals[15], diagnosticTotals[14])
         nextDiagnosticID &+= 1
         let id = nextDiagnosticID
         let bin = diagnosticBin(for: touch.location(in: self))
@@ -1054,7 +1088,6 @@ final class KeyboardKeysView: UIView {
         }
         diagnosticTotals[0] += 1
         diagnosticBins[bin] += 1
-        let key = ObjectIdentifier(touch)
         diagnosticTouches[key] = DiagnosticTouch(id: id, phase: "began", bin: bin)
         diagnosticTouchIDs[id] = key
         return id
@@ -1124,9 +1157,18 @@ final class KeyboardKeysView: UIView {
     }
 
     private func endDiagnosticTouch(_ touch: UITouch, cancelled: Bool) {
-        guard let state = diagnosticTouches.removeValue(forKey: ObjectIdentifier(touch)) else { return }
-        diagnosticTouchIDs.removeValue(forKey: state.id)
+        let key = ObjectIdentifier(touch)
+        // Only a touch observed in this diagnostic window can be released. This makes duplicate
+        // end/cancel delivery idempotent and prevents the current count from becoming negative.
+        guard activeDiagnosticTouchIDs.remove(key) != nil else { return }
+        diagnosticTotals[14] = activeDiagnosticTouchIDs.count
+        let state = diagnosticTouches.removeValue(forKey: key)
+        if let state { diagnosticTouchIDs.removeValue(forKey: state.id) }
         diagnosticTotals[cancelled ? 9 : 8] += 1
+        guard let state else {
+            recordDiagnosticTotals()
+            return
+        }
         let result = cancelled ? "cancel" : "ended"
         let context = "space=\(spaceTouch === touch) delete=\(deleteTouch === touch) layout=\(layoutTouch === touch) movingCaret=\(movingCaret) pointingWords=\(pointingWords) deletesLine=\(deletesLine)"
         let phase = state.phaseAtCancel ?? state.phase
@@ -1160,7 +1202,10 @@ final class KeyboardKeysView: UIView {
     private func recordDiagnosticTotals() {
         let bins = diagnosticBins.enumerated().map { "\($0.offset):\($0.element)" }.joined(separator: ",")
         let invariants = "beginHitMiss=\(diagnosticTotals[0] == diagnosticTotals[1] + diagnosticTotals[2]) hitResolve=\(diagnosticTotals[1] == diagnosticTotals[3]) hitPressed=\(diagnosticTotals[1] == diagnosticTotals[4]) letterCallback=\(diagnosticTotals[6] == diagnosticTotals[7] + diagnosticTotals[13]) endRange=\(diagnosticTotals[8] + diagnosticTotals[9] <= diagnosticTotals[0])"
-        recordDiagnostic("diag.totals scope=KeyboardKeysViewLifetime beganTouches=\(diagnosticTotals[0]) hit=\(diagnosticTotals[1]) miss=\(diagnosticTotals[2]) resolve=\(diagnosticTotals[3]) pressedOn=\(diagnosticTotals[4]) pressedOff=\(diagnosticTotals[5]) letterAction=\(diagnosticTotals[6]) letterCallbackReturned=\(diagnosticTotals[7]) endedTouches=\(diagnosticTotals[8]) cancelledTouches=\(diagnosticTotals[9]) rebuildDuringTouch=\(diagnosticTotals[10]) beganCalls=\(diagnosticTotals[11]) traceEvicted=\(diagnosticTotals[12]) actionHandlerMissing=\(diagnosticTotals[13]) invariants=\(invariants) bins=\(bins)")
+        let lifecycleInvariant = diagnosticTotals[14] == activeDiagnosticTouchIDs.count
+            && diagnosticTotals[14] >= 0
+            && diagnosticTotals[15] >= diagnosticTotals[14]
+        recordDiagnostic("diag.totals scope=Stage3OptInWindow beganTouches=\(diagnosticTotals[0]) hit=\(diagnosticTotals[1]) miss=\(diagnosticTotals[2]) resolve=\(diagnosticTotals[3]) pressedOn=\(diagnosticTotals[4]) pressedOff=\(diagnosticTotals[5]) letterAction=\(diagnosticTotals[6]) letterCallbackReturned=\(diagnosticTotals[7]) endedTouches=\(diagnosticTotals[8]) cancelledTouches=\(diagnosticTotals[9]) rebuildDuringTouch=\(diagnosticTotals[10]) beganCalls=\(diagnosticTotals[11]) traceEvicted=\(diagnosticTotals[12]) actionHandlerMissing=\(diagnosticTotals[13]) activeTouchesCurrent=\(diagnosticTotals[14]) activeTouchesPeak=\(diagnosticTotals[15]) overlapTouchBeganCount=\(diagnosticTotals[16]) rebuildWhilePressedCount=\(diagnosticTotals[17]) invariants=\(invariants),activeLifecycle=\(lifecycleInvariant) bins=\(bins)")
     }
 
     /// Read-only, de-duplicated geometry and visible sibling overlay report.
