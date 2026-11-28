@@ -51,7 +51,7 @@ final class KeyboardKeysView: UIView {
     /// A key of the 9-key keyboard, placed by column and row.
     private typealias GridKey = (cell: KeyCell, column: Int, row: Int, width: Int, height: Int)
 
-    private typealias Press = (touch: UITouch, cell: KeyCell)
+    private typealias Press = (touch: UITouch, cell: KeyCell, diagnosticID: UInt64?)
 
     // A row of letters measures what the system keyboard's does; the number row is shorter.
     private static let rowHeight: CGFloat = 54
@@ -164,6 +164,30 @@ final class KeyboardKeysView: UIView {
     private var movingCaret = false
     private var pointingWords = false
     private var caretX: CGFloat = 0
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+    /// Only populated while the existing opt-in diagnostics callbacks are installed.
+    private var diagnosticTotals = Array(repeating: 0, count: 14)
+    private var diagnosticBins = Array(repeating: 0, count: 16)
+    private var diagnosticTouches: [ObjectIdentifier: DiagnosticTouch] = [:]
+    private var diagnosticTouchIDs: [UInt64: ObjectIdentifier] = [:]
+    private var nextDiagnosticID: UInt64 = 0
+    private var lastDiagnosticGeometrySignature: Int?
+
+    private struct DiagnosticTouch {
+        let id: UInt64
+        var phase: String
+        let bin: Int
+        var pressed: Bool = false
+        var pressedAtLeastOnce: Bool = false
+        var letterAction: Bool = false
+        var hit: Bool = false
+        var resolved: Bool = false
+        var callbackReturned: Bool = false
+        var actionHandlerMissing: Bool = false
+        var phaseAtCancel: String? = nil
+        var contextAtCancel: String? = nil
+    }
+#endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -226,6 +250,11 @@ final class KeyboardKeysView: UIView {
     }
 
     private func rebuild() {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        if !diagnosticTouches.isEmpty {
+            diagnosticTotals[10] += 1
+        }
+#endif
         cells.forEach { $0.removeFromSuperview() }
         cells = []
         grid = []
@@ -432,6 +461,9 @@ final class KeyboardKeysView: UIView {
         super.layoutSubviews()
         if showsGrid {
             placeGrid()
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+            recordDiagnosticGeometry()
+#endif
             return
         }
         // Only the letter keyboard has the fifth row; the others share its full height.
@@ -446,6 +478,9 @@ final class KeyboardKeysView: UIView {
             y += height
         }
         updateGeometry(pitchX: unit + Self.gap, pitchY: rowHeight)
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        recordDiagnosticGeometry()
+#endif
     }
 
     /// The bottom row fills the width around the space bar; another row with wider keys at its
@@ -627,8 +662,8 @@ final class KeyboardKeysView: UIView {
         guard let touch = spaceTouch, !movingCaret, !pointingWords, let at = presses.firstIndex(where: { $0.touch === touch }) else { return }
         let press = presses.remove(at: at)
         endSpace()
-        setPressed(press.cell, false)
-        type(press.cell, nil, nil)
+        setPressed(press.cell, false, diagnosticID: press.diagnosticID)
+        type(press.cell, nil, nil, diagnosticID: press.diagnosticID)
     }
 
     // MARK: Holding the language key picks the layout
@@ -755,6 +790,7 @@ final class KeyboardKeysView: UIView {
         }
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
         if onStage3Timing != nil { onStage3Timeline?("touchesBegan", began) }
+        noteDiagnosticTouchesBeganEntry()
         #endif
         for touch in touches {
             let delivery = max(0, began - touch.timestamp)
@@ -766,6 +802,11 @@ final class KeyboardKeysView: UIView {
         keepDisplayFast()
         flushSpace()
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+            let diagnosticID = beginDiagnosticTouch(touch)
+#else
+            let diagnosticID: UInt64? = nil
+#endif
             #if DEBUG || ZN_INTERNAL_PERFORMANCE
             let layoutStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
             #endif
@@ -779,16 +820,23 @@ final class KeyboardKeysView: UIView {
             #endif
             guard let nearest = cell(at: point) else {
                 #if DEBUG || ZN_INTERNAL_PERFORMANCE
+                noteDiagnosticHit(touch, diagnosticID: diagnosticID, hit: false)
                 if let onStage3Timing { onStage3Timing(.hitAndSelection, (CACurrentMediaTime() - hitStarted) * 1000) }
                 #endif
                 continue
             }
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+            noteDiagnosticHit(touch, diagnosticID: diagnosticID, hit: true)
+#endif
             let (cell, tap, sample) = resolve(nearest, point)
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+            noteDiagnosticResolve(touch, diagnosticID: diagnosticID)
+#endif
             #if DEBUG || ZN_INTERNAL_PERFORMANCE
             if let onStage3Timing { onStage3Timing(.hitAndSelection, (CACurrentMediaTime() - hitStarted) * 1000) }
             #endif
-            presses.append((touch, cell))
-            setPressed(cell, true)
+            presses.append((touch, cell, diagnosticID))
+            setPressed(cell, true, diagnosticID: diagnosticID)
             #if DEBUG || ZN_INTERNAL_PERFORMANCE
             if let onStage3Timing {
                 let pressedAt = ProcessInfo.processInfo.systemUptime
@@ -815,7 +863,7 @@ final class KeyboardKeysView: UIView {
             if cell.isSpace {
                 beginSpace(touch)
             } else if cell.isLetterOrSpace {
-                type(cell, tap, sample)
+                type(cell, tap, sample, diagnosticID: diagnosticID)
             }
             if case .key(.backspace) = cell.action {
                 deleteTouch = touch
@@ -839,9 +887,42 @@ final class KeyboardKeysView: UIView {
         }
     }
 
-    private func type(_ cell: KeyCell, _ tap: [Float]?, _ sample: TypingLearner.Sample?) {
+    private func type(_ cell: KeyCell, _ tap: [Float]?, _ sample: TypingLearner.Sample?, diagnosticID: UInt64? = nil) {
         guard case let .key(key) = cell.action else { return }
-        if case let .text(text) = key { onLetter?(text, tap, sample) } else { onKey?(key) }
+        if case let .text(text) = key {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+            let isLetter = !text.isEmpty && text.allSatisfy(\.isLetter)
+#endif
+            if let onLetter {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+                if isLetter { noteDiagnosticLetterAction(diagnosticID) }
+#endif
+                onLetter(text, tap, sample)
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+                if isLetter { noteDiagnosticLetterCallbackReturned(diagnosticID) }
+#endif
+            } else {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+                noteDiagnosticMissingHandler(diagnosticID)
+#endif
+            }
+        } else if case .letters = key {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+            noteDiagnosticLetterAction(diagnosticID)
+#endif
+            if let onKey {
+                onKey(key)
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+                noteDiagnosticLetterCallbackReturned(diagnosticID)
+#endif
+            } else {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+                noteDiagnosticMissingHandler(diagnosticID)
+#endif
+            }
+        } else {
+            onKey?(key)
+        }
         var typedLetter = false
         if case .text = key { typedLetter = true }
         if case .letters = key { typedLetter = true }
@@ -859,7 +940,7 @@ final class KeyboardKeysView: UIView {
     /// The key is the one the finger came down on, so rolling off it does not change it.
     private func release(_ press: Press, _ event: UIEvent?) {
         let cell = press.cell
-        setPressed(cell, false)
+        setPressed(cell, false, diagnosticID: press.diagnosticID)
         if cell.isSpace, press.touch === spaceTouch {
             let moved = movingCaret || pointingWords
             endSpace()
@@ -908,8 +989,11 @@ final class KeyboardKeysView: UIView {
         }
     }
 
-    private func setPressed(_ cell: KeyCell, _ pressed: Bool) {
+    private func setPressed(_ cell: KeyCell, _ pressed: Bool, diagnosticID: UInt64? = nil) {
         cell.layer.backgroundColor = (pressed ? Self.pressedKey : Self.letterKey).resolvedColor(with: traitCollection).cgColor
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        noteDiagnosticPressed(diagnosticID, pressed: pressed)
+#endif
     }
 
     private func showPopup(over cell: KeyCell) {
@@ -927,6 +1011,7 @@ final class KeyboardKeysView: UIView {
         #endif
         finish(touches, event)
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        touches.forEach { endDiagnosticTouch($0, cancelled: false) }
         if let onStage3Timing { onStage3Timing(.touchEnd, (CACurrentMediaTime() - endedStarted) * 1000) }
         #endif
     }
@@ -934,10 +1019,12 @@ final class KeyboardKeysView: UIView {
     /// iOS cancels a touch when a system gesture claims it; the key was still pressed.
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        touches.forEach { noteDiagnosticCancellationStarted($0) }
         let cancelledStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
         #endif
         finish(touches, event)
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
+        touches.forEach { endDiagnosticTouch($0, cancelled: true) }
         if let onStage3Timing { onStage3Timing(.touchEnd, (CACurrentMediaTime() - cancelledStarted) * 1000) }
         #endif
     }
@@ -953,6 +1040,193 @@ final class KeyboardKeysView: UIView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         point.y >= -Self.hitOverhang && point.y < bounds.height && point.x >= 0 && point.x < bounds.width
     }
+
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+    private func beginDiagnosticTouch(_ touch: UITouch) -> UInt64? {
+        guard onStage3Timeline != nil || onStage3Timing != nil else { return nil }
+        nextDiagnosticID &+= 1
+        let id = nextDiagnosticID
+        let bin = diagnosticBin(for: touch.location(in: self))
+        if diagnosticTouches.count >= 16,
+           let oldest = diagnosticTouches.min(by: { $0.value.id < $1.value.id })?.key {
+            if let removed = diagnosticTouches.removeValue(forKey: oldest) { diagnosticTouchIDs.removeValue(forKey: removed.id) }
+            diagnosticTotals[12] += 1
+        }
+        diagnosticTotals[0] += 1
+        diagnosticBins[bin] += 1
+        let key = ObjectIdentifier(touch)
+        diagnosticTouches[key] = DiagnosticTouch(id: id, phase: "began", bin: bin)
+        diagnosticTouchIDs[id] = key
+        return id
+    }
+
+    private func noteDiagnosticTouchesBeganEntry() {
+        guard onStage3Timeline != nil || onStage3Timing != nil else { return }
+        diagnosticTotals[11] += 1
+    }
+
+    private func noteDiagnosticHit(_ touch: UITouch, diagnosticID: UInt64?, hit: Bool) {
+        guard diagnosticID != nil else { return }
+        diagnosticTotals[hit ? 1 : 2] += 1
+        guard var state = diagnosticTouches[ObjectIdentifier(touch)] else { return }
+        state.phase = hit ? "hit" : "miss"
+        state.hit = hit
+        diagnosticTouches[ObjectIdentifier(touch)] = state
+    }
+
+    private func noteDiagnosticResolve(_ touch: UITouch, diagnosticID: UInt64?) {
+        guard diagnosticID != nil else { return }
+        diagnosticTotals[3] += 1
+        guard var state = diagnosticTouches[ObjectIdentifier(touch)] else { return }
+        state.phase = "resolved"
+        state.resolved = true
+        diagnosticTouches[ObjectIdentifier(touch)] = state
+    }
+
+    private func noteDiagnosticPressed(_ id: UInt64?, pressed: Bool) {
+        guard let id else { return }
+        diagnosticTotals[pressed ? 4 : 5] += 1
+        if let key = diagnosticTouchIDs[id], var state = diagnosticTouches[key] {
+            state.phase = pressed ? "pressed" : "released"
+            state.pressed = pressed
+            state.pressedAtLeastOnce = state.pressedAtLeastOnce || pressed
+            diagnosticTouches[key] = state
+        }
+    }
+
+    private func noteDiagnosticLetterAction(_ id: UInt64?) {
+        guard let id else { return }
+        diagnosticTotals[6] += 1
+        if let key = diagnosticTouchIDs[id], var state = diagnosticTouches[key] {
+            state.phase = "letterAction"
+            state.letterAction = true
+            diagnosticTouches[key] = state
+        }
+    }
+
+    private func noteDiagnosticLetterCallbackReturned(_ id: UInt64?) {
+        guard let id else { return }
+        diagnosticTotals[7] += 1
+        if let key = diagnosticTouchIDs[id], var state = diagnosticTouches[key] {
+            state.phase = "letterCallbackReturned"
+            state.callbackReturned = true
+            diagnosticTouches[key] = state
+        }
+    }
+
+    private func noteDiagnosticMissingHandler(_ id: UInt64?) {
+        guard id != nil else { return }
+        diagnosticTotals[13] += 1
+        if let id, let key = diagnosticTouchIDs[id], var state = diagnosticTouches[key] {
+            state.actionHandlerMissing = true
+            diagnosticTouches[key] = state
+        }
+    }
+
+    private func endDiagnosticTouch(_ touch: UITouch, cancelled: Bool) {
+        guard let state = diagnosticTouches.removeValue(forKey: ObjectIdentifier(touch)) else { return }
+        diagnosticTouchIDs.removeValue(forKey: state.id)
+        diagnosticTotals[cancelled ? 9 : 8] += 1
+        let result = cancelled ? "cancel" : "ended"
+        let context = "space=\(spaceTouch === touch) delete=\(deleteTouch === touch) layout=\(layoutTouch === touch) movingCaret=\(movingCaret) pointingWords=\(pointingWords) deletesLine=\(deletesLine)"
+        let phase = state.phaseAtCancel ?? state.phase
+        let cancelContext = state.contextAtCancel ?? context
+        recordDiagnostic("touch.\(state.id).\(result) phase=\(phase) finalPhase=\(state.phase) hit=\(state.hit) resolved=\(state.resolved) pressed=\(state.pressedAtLeastOnce) letterAction=\(state.letterAction) callbackReturned=\(state.callbackReturned) handlerMissing=\(state.actionHandlerMissing) bin=\(state.bin) context=\(cancelContext) cancelReason=UIKitUnavailable")
+        recordDiagnosticTotals()
+    }
+
+    private func noteDiagnosticCancellationStarted(_ touch: UITouch) {
+        guard var state = diagnosticTouches[ObjectIdentifier(touch)] else { return }
+        state.phaseAtCancel = state.phase
+        state.contextAtCancel = "space=\(spaceTouch === touch) delete=\(deleteTouch === touch) layout=\(layoutTouch === touch) movingCaret=\(movingCaret) pointingWords=\(pointingWords) deletesLine=\(deletesLine)"
+        diagnosticTouches[ObjectIdentifier(touch)] = state
+    }
+
+    /// Four rows by three columns, plus four outside-edge bins. Raw coordinates are discarded.
+    private func diagnosticBin(for point: CGPoint) -> Int {
+        if point.x < 0 { return 12 }
+        if point.x >= bounds.width { return 13 }
+        if point.y < 0 { return 14 }
+        if point.y >= bounds.height { return 15 }
+        let column = min(2, max(0, Int(point.x / max(bounds.width, 1) * 3)))
+        let row = min(3, max(0, Int(point.y / max(bounds.height, 1) * 4)))
+        return row * 3 + column
+    }
+
+    private func recordDiagnostic(_ event: String) {
+        onStage3Timeline?(event, ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func recordDiagnosticTotals() {
+        let bins = diagnosticBins.enumerated().map { "\($0.offset):\($0.element)" }.joined(separator: ",")
+        let invariants = "beginHitMiss=\(diagnosticTotals[0] == diagnosticTotals[1] + diagnosticTotals[2]) hitResolve=\(diagnosticTotals[1] == diagnosticTotals[3]) hitPressed=\(diagnosticTotals[1] == diagnosticTotals[4]) letterCallback=\(diagnosticTotals[6] == diagnosticTotals[7] + diagnosticTotals[13]) endRange=\(diagnosticTotals[8] + diagnosticTotals[9] <= diagnosticTotals[0])"
+        recordDiagnostic("diag.totals scope=KeyboardKeysViewLifetime beganTouches=\(diagnosticTotals[0]) hit=\(diagnosticTotals[1]) miss=\(diagnosticTotals[2]) resolve=\(diagnosticTotals[3]) pressedOn=\(diagnosticTotals[4]) pressedOff=\(diagnosticTotals[5]) letterAction=\(diagnosticTotals[6]) letterCallbackReturned=\(diagnosticTotals[7]) endedTouches=\(diagnosticTotals[8]) cancelledTouches=\(diagnosticTotals[9]) rebuildDuringTouch=\(diagnosticTotals[10]) beganCalls=\(diagnosticTotals[11]) traceEvicted=\(diagnosticTotals[12]) actionHandlerMissing=\(diagnosticTotals[13]) invariants=\(invariants) bins=\(bins)")
+    }
+
+    /// Read-only, de-duplicated geometry and visible sibling overlay report.
+    private func recordDiagnosticGeometry() {
+        guard onStage3Timeline != nil || onStage3Timing != nil else { return }
+        var hasher = Hasher()
+        func add(_ rect: CGRect) {
+            hasher.combine(Double(rect.minX).bitPattern)
+            hasher.combine(Double(rect.minY).bitPattern)
+            hasher.combine(Double(rect.width).bitPattern)
+            hasher.combine(Double(rect.height).bitPattern)
+        }
+        add(frame)
+        add(bounds)
+        hasher.combine(isUserInteractionEnabled)
+        hasher.combine(isHidden)
+        hasher.combine(Double(alpha).bitPattern)
+        hasher.combine(cells.count)
+        for cell in cells { add(cell.frame) }
+        for sibling in superview?.subviews ?? [] where sibling !== self && !sibling.isHidden && sibling.alpha > 0 && sibling.frame.intersects(frame) {
+            add(sibling.frame)
+            hasher.combine(sibling.isUserInteractionEnabled)
+            hasher.combine(Double(sibling.alpha).bitPattern)
+        }
+        let signature = hasher.finalize()
+        guard signature != lastDiagnosticGeometrySignature else { return }
+        lastDiagnosticGeometrySignature = signature
+
+        let rect = { (r: CGRect) in "\(r.minX.rounded()),\(r.minY.rounded()),\(r.width.rounded()),\(r.height.rounded())" }
+        let rowRanges: String
+        if !grid.isEmpty {
+            let gridRows = Set(grid.map { $0.row }).sorted()
+            rowRanges = gridRows.map { row in
+                let items = grid.filter { $0.row == row }
+                let minY = items.map { $0.cell.frame.minY }.min() ?? 0
+                let maxY = items.map { $0.cell.frame.maxY }.max() ?? 0
+                let minX = items.map { $0.cell.frame.minX }.min() ?? 0
+                let maxX = items.map { $0.cell.frame.maxX }.max() ?? 0
+                return "r\(row)=\(minX.rounded())...\(maxX.rounded())/\(minY.rounded())...\(maxY.rounded())"
+            }.joined(separator: ";")
+        } else {
+            rowRanges = rows.enumerated().map { index, row in
+                let minY = row.map { $0.cell.frame.minY }.min() ?? 0
+                let maxY = row.map { $0.cell.frame.maxY }.max() ?? 0
+                let minX = row.map { $0.cell.frame.minX }.min() ?? 0
+                let maxX = row.map { $0.cell.frame.maxX }.max() ?? 0
+                return "r\(index)=\(minX.rounded())...\(maxX.rounded())/\(minY.rounded())...\(maxY.rounded())"
+            }.joined(separator: ";")
+        }
+        let selfIndex = superview?.subviews.firstIndex(of: self) ?? -1
+        let overlays = (superview?.subviews ?? []).enumerated().compactMap { index, view -> String? in
+            guard view !== self, !view.isHidden, view.alpha > 0, view.frame.intersects(frame) else { return nil }
+            return "\(index):\(Swift.type(of: view))#\(view.isUserInteractionEnabled ? 1 : 0):alpha=\(view.alpha):above=\(index > selfIndex)=\(rect(view.frame))"
+        }.joined(separator: ";")
+        let outOfBounds = cells.filter { !$0.frame.intersects(bounds) || !bounds.contains($0.frame) }.count
+        let cellFrames = cells.map { rect($0.frame) }.joined(separator: ";")
+        let snapshot = "frame=\(rect(frame)) bounds=\(rect(bounds)) hitRegion=0..<\(bounds.width.rounded())/y:-\(Self.hitOverhang)...\(bounds.height.rounded()) interaction=\(isUserInteractionEnabled) hidden=\(isHidden) alpha=\(alpha) rows=\(rowRanges) cells=\(cells.count)[\(cellFrames)] outOfBounds=\(outOfBounds) visibleSiblings=\(overlays)"
+        var overlapCount = 0
+        if cells.count > 1 {
+            for i in 0..<(cells.count - 1) {
+                for j in (i + 1)..<cells.count where cells[i].frame.intersects(cells[j].frame) { overlapCount += 1 }
+            }
+        }
+        recordDiagnostic("geometry \(snapshot) cellOverlaps=\(overlapCount)")
+    }
+#endif
 }
 
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
