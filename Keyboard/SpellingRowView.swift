@@ -44,7 +44,7 @@ final class SpellingRowView: UIView {
         for (index, spelling) in shown.enumerated() {
             let button = button(at: index)
             button.setTitle(spelling, for: .normal)
-            let width = ceil((spelling as NSString).size(withAttributes: [.font: button.titleLabel!.font!]).width) + Self.padding
+            let width = ceil((spelling as NSString).size(withAttributes: [.font: Self.measurementFont]).width) + Self.padding
             button.frame = CGRect(x: x, y: 4, width: width, height: max(bounds.height - 8, 0))
             button.backgroundColor = index == selected ? KeyboardKeysView.letterKey : .clear
             button.isHidden = false
@@ -58,7 +58,7 @@ final class SpellingRowView: UIView {
         if index < buttons.count { return buttons[index] }
         let button = UIButton(type: .custom)
         button.tag = index
-        button.titleLabel?.font = .systemFont(ofSize: 17)
+        button.titleLabel?.font = .systemFont(ofSize: 16)
         button.setTitleColor(.label, for: .normal)
         button.layer.cornerRadius = 8
         button.isUserInteractionEnabled = false
@@ -66,6 +66,9 @@ final class SpellingRowView: UIView {
         scroller.addSubview(button)
         return button
     }
+
+    // Keep the pre-optimization measurement font so button frames and touch targets do not shrink.
+    private static let measurementFont = UIFont.systemFont(ofSize: 17)
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
         let x = tap.location(in: scroller).x

@@ -329,10 +329,11 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
             let button = button(at: placed)
             let text = items[placed]
             let font = placed == 0 ? Self.firstFont : Self.itemFont
+            let measurementFont = placed == 0 ? Self.firstFont : Self.itemMeasurementFont
             if button.title(for: .normal) != text { button.setTitle(text, for: .normal) }
             if button.titleLabel?.font !== font { button.titleLabel?.font = font }
             // At least a finger wide: a single character is no smaller a target than a key.
-            let width = max(ceil((text as NSString).size(withAttributes: [.font: font]).width) + Self.itemPadding, Self.minItemWidth)
+            let width = max(ceil((text as NSString).size(withAttributes: [.font: measurementFont]).width) + Self.itemPadding, Self.minItemWidth)
             let selected = placed == selectedItem
             let inset = selected ? Self.selectedInset : 0
             button.frame = CGRect(x: rowEnd, y: inset, width: width, height: placedSize.height - 2 * inset)
@@ -565,7 +566,8 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     private static let screensAhead: CGFloat = 2
     private static let itemPadding: CGFloat = 24
     private static let minItemWidth: CGFloat = 52
-    private static let itemFont = UIFont.systemFont(ofSize: 20)
+    private static let itemFont = UIFont.systemFont(ofSize: 19)
+    private static let itemMeasurementFont = UIFont.systemFont(ofSize: 20)
     private static let firstFont = UIFont.systemFont(ofSize: 20, weight: .semibold)
 }
 
