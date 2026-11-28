@@ -8,6 +8,51 @@ func check(_ name: String, _ ok: Bool, _ detail: Any = "") {
     if !ok { failures += 1 }
 }
 
+func shiftStateChecks() {
+    var shift = ShiftStateMachine(doubleTapInterval: 0.30)
+    check("shift starts off", shift.mode == .off)
+
+    shift.shiftTapped(beganAt: 0.00, endedAt: 0.04)
+    check("single shift enters one-shot", shift.mode == .oneShot)
+    check("one-shot is consumed by a letter", shift.consumeLetter() && shift.mode == .off)
+
+    shift.shiftTapped(beganAt: 1.00, endedAt: 1.04)
+    shift.shiftTapped(beganAt: 1.15, endedAt: 1.19)
+    check("sequential double shift locks", shift.mode == .locked)
+    check("letters preserve caps lock", !shift.consumeLetter() && shift.mode == .locked)
+    shift.setAutomaticShift(false)
+    check("automatic capitalization cannot clear caps lock", shift.mode == .locked)
+    shift.shiftTapped(beganAt: 2.00, endedAt: 2.04)
+    check("shift unlocks caps lock", shift.mode == .off)
+
+    shift.shiftTapped(beganAt: 3.00, endedAt: 3.04)
+    shift.shiftTapped(beganAt: 3.36, endedAt: 3.40)
+    check("late second tap does not lock and behaves as one-shot", shift.mode == .oneShot)
+    shift.shiftTapped(beganAt: 3.50, endedAt: 3.54)
+    check("late tap starts a fresh double-tap window", shift.mode == .locked)
+
+    shift.reset()
+    shift.shiftTapped(beganAt: 4.00, endedAt: 4.04)
+    shift.shiftCancelled()
+    check("cancelled shift does not change one-shot or count as a tap", shift.mode == .oneShot)
+    shift.shiftTapped(beganAt: 4.15, endedAt: 4.19)
+    check("two completed taps still lock after an intervening cancellation", shift.mode == .locked)
+
+    shift.reset()
+    shift.shiftTapped(beganAt: 5.00, endedAt: 5.05)
+    shift.shiftTapped(beganAt: 5.02, endedAt: 5.08)
+    check("overlapping touches cannot form a double tap", shift.mode == .oneShot)
+    shift.reset()
+    shift.setAutomaticShift(true)
+    check("sentence capitalization enters one-shot", shift.mode == .oneShot)
+    shift.setAutomaticShift(false)
+    check("automatic capitalization clears its one-shot state", shift.mode == .off)
+    shift.shiftTapped(beganAt: 6.00, endedAt: 6.04)
+    shift.shiftTapped(beganAt: 6.10, endedAt: 6.14)
+    shift.reset()
+    check("language change reset clears lock and tap history", shift.mode == .off)
+}
+
 func touchLearningChecks() {
     let suiteName = "znkeyboard-checks-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!
@@ -250,6 +295,23 @@ func sessionChecks(_ args: [String]) {
     let words = try! String(contentsOfFile: "Sources/PinyinCore/Resources/english.txt", encoding: .utf8)
     let field = FakeField()
     let session = KeyboardSession(lexicon: lexicon, learner: learner, english: EnglishWords(words: words), target: field)
+    let uppercaseField = FakeField()
+    let uppercaseSession = KeyboardSession(lexicon: lexicon,
+                                          learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                          english: EnglishWords(words: words), target: uppercaseField)
+    uppercaseSession.type("N")
+    check("Chinese uppercase remains direct text, not normalized pinyin",
+          uppercaseField.text == "N" && !uppercaseSession.isComposing, uppercaseField.text)
+    let uppercaseComposeField = FakeField()
+    let uppercaseComposeSession = KeyboardSession(lexicon: lexicon,
+                                                  learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                                  english: EnglishWords(words: words), target: uppercaseComposeField)
+    "ni".forEach { uppercaseComposeSession.type($0) }
+    let beforeUppercase = uppercaseComposeSession.candidates.first?.text ?? ""
+    uppercaseComposeSession.type("A")
+    check("Chinese uppercase after pinyin commits the current candidate then the letter",
+          !beforeUppercase.isEmpty && uppercaseComposeField.text == beforeUppercase + "A" && !uppercaseComposeSession.isComposing,
+          uppercaseComposeField.text)
     func typed(_ text: String) { text.forEach { session.type($0) } }
     func reset() { while session.isComposing { session.backspace() }; field.text = ""; session.fieldChanged() }
 
@@ -1256,6 +1318,7 @@ func realCancellationChecks() {
 }
 
 let arguments = CommandLine.arguments
+shiftStateChecks()
 touchLearningChecks()
 await aiChecks()
 learningChecks(arguments)

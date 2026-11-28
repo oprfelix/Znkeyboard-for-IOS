@@ -51,7 +51,7 @@ final class KeyboardKeysView: UIView {
     /// A key of the 9-key keyboard, placed by column and row.
     private typealias GridKey = (cell: KeyCell, column: Int, row: Int, width: Int, height: Int)
 
-    private typealias Press = (touch: UITouch, cell: KeyCell, diagnosticID: UInt64?)
+    private typealias Press = (touch: UITouch, cell: KeyCell, diagnosticID: UInt64?, beganAt: TimeInterval)
 
     // A row of letters measures what the system keyboard's does; the number row is shorter.
     private static let rowHeight: CGFloat = 54
@@ -138,7 +138,8 @@ final class KeyboardKeysView: UIView {
     private let popup = UILabel()
     private var cells: [KeyCell] = []
     private var rows: [[(cell: KeyCell, weight: CGFloat)]] = []
-    private var shifted = false
+    private var shiftState = ShiftStateMachine()
+    private var shifted: Bool { shiftState.mode != .off }
     private var symbols = false
     private var moreSymbols = false
     private var chinese = true
@@ -231,10 +232,11 @@ final class KeyboardKeysView: UIView {
         if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { rebuild() }
     }
 
-    /// One-shot capitals, for the start of an English sentence.
-    func setShifted(_ value: Bool) {
-        if shifted != value {
-            shifted = value
+    /// Sentence capitalization is one-shot and never overrides a manual Caps Lock.
+    func setAutomaticShift(_ value: Bool) {
+        let previous = shiftState.mode
+        shiftState.setAutomaticShift(value)
+        if shiftState.mode != previous {
             rebuild()
         }
     }
@@ -243,6 +245,7 @@ final class KeyboardKeysView: UIView {
         typing?.chinese = value
         if chinese != value {
             chinese = value
+            shiftState.reset()
             gridPage = .main
             rebuild()
         }
@@ -463,7 +466,12 @@ final class KeyboardKeysView: UIView {
 
     private func symbol(for action: Action) -> String? {
         switch action {
-        case .shift: return shifted ? "shift.fill" : "shift"
+        case .shift:
+            switch shiftState.mode {
+            case .off: return "shift"
+            case .oneShot: return "shift.fill"
+            case .locked: return "capslock.fill"
+            }
         case .key(.backspace): return "delete.left"
         case .key(.returnKey): return "return"
         case .globe: return "globe"
@@ -860,7 +868,7 @@ final class KeyboardKeysView: UIView {
             #if DEBUG || ZN_INTERNAL_PERFORMANCE
             if let onStage3Timing { onStage3Timing(.hitAndSelection, (CACurrentMediaTime() - hitStarted) * 1000) }
             #endif
-            presses.append((touch, cell, diagnosticID))
+            presses.append((touch, cell, diagnosticID, touch.timestamp))
             setPressed(cell, true, diagnosticID: diagnosticID)
             #if DEBUG || ZN_INTERNAL_PERFORMANCE
             if let onStage3Timing {
@@ -951,8 +959,7 @@ final class KeyboardKeysView: UIView {
         var typedLetter = false
         if case .text = key { typedLetter = true }
         if case .letters = key { typedLetter = true }
-        if shifted, typedLetter {
-            shifted = false
+        if typedLetter, shiftState.consumeLetter() {
             rebuild()
         }
         if symbols, endsSymbols(key) {
@@ -998,7 +1005,7 @@ final class KeyboardKeysView: UIView {
         case let .key(key):
             onKey?(key)
         case .shift:
-            shifted.toggle()
+            shiftState.shiftTapped(beganAt: press.beganAt, endedAt: ProcessInfo.processInfo.systemUptime)
             rebuild()
         case .symbols:
             symbols.toggle()
@@ -1047,6 +1054,7 @@ final class KeyboardKeysView: UIView {
         touches.forEach { noteDiagnosticCancellationStarted($0) }
         let cancelledStarted = onStage3Timing == nil ? 0 : CACurrentMediaTime()
         #endif
+        finishCancelledShiftTouches(touches)
         finish(touches, event)
         #if DEBUG || ZN_INTERNAL_PERFORMANCE
         touches.forEach { endDiagnosticTouch($0, cancelled: true) }
@@ -1058,6 +1066,23 @@ final class KeyboardKeysView: UIView {
         let done = presses.filter { touches.contains($0.touch) }
         presses.removeAll { touches.contains($0.touch) }
         done.forEach { release($0, event) }
+        if presses.isEmpty { popup.isHidden = true }
+    }
+
+    /// Shift is the only key whose action waits for release. A cancelled Shift must therefore be
+    /// removed here before the shared finish/release path, which still handles all other keys.
+    private func finishCancelledShiftTouches(_ touches: Set<UITouch>) {
+        let cancelled = presses.filter { press in
+            guard touches.contains(press.touch) else { return false }
+            if case .shift = press.cell.action { return true }
+            return false
+        }
+        guard !cancelled.isEmpty else { return }
+        presses.removeAll { press in cancelled.contains { $0.touch === press.touch } }
+        cancelled.forEach {
+            shiftState.shiftCancelled()
+            setPressed($0.cell, false, diagnosticID: $0.diagnosticID)
+        }
         if presses.isEmpty { popup.isHidden = true }
     }
 

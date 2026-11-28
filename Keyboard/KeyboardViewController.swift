@@ -324,7 +324,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         guard let session, session.language == .english, SharedSettings.autoCapitalize else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         let trimmed = before.trimmingCharacters(in: .whitespaces)
-        keys.setShifted(trimmed.isEmpty || (before.hasSuffix(" ") && ".?!".contains(trimmed.last!)))
+        keys.setAutomaticShift(trimmed.isEmpty || (before.hasSuffix(" ") && ".?!".contains(trimmed.last!)))
     }
 
     private func loadEngine() {
