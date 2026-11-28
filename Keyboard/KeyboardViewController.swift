@@ -39,8 +39,12 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var barHeight: NSLayoutConstraint!
     private var spellingRowHeight: NSLayoutConstraint!
     private var keysHeight: CGFloat { keys.preferredHeight }
-    /// Kept in English and on the symbol pages too, so the keyboard doesn't change height.
-    private var spellingSize: CGFloat { keys.nineKey ? Self.spellingHeight : 0 }
+    /// Only a visible Chinese 9-key reading needs a row; empty rows take no space.
+    private var displayableSpellings: [String] {
+        guard keys.nineKey, session?.language == .chinese else { return [] }
+        return session?.spellings ?? []
+    }
+    private var spellingSize: CGFloat { displayableSpellings.isEmpty ? 0 : Self.spellingHeight }
     private var lastMultiTap: (letters: String, index: Int, upper: Bool, at: CFTimeInterval)?
     private var keyboardHeight: CGFloat { Self.barHeight + keysHeight + spellingSize }
 
@@ -671,10 +675,13 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             bar.show(label: "词典没有加载", items: [], fixTitle: nil, expanded: false)
             return
         }
-        layoutCard()
+        // Use one reading snapshot for both the row contents and its height constraint.
+        let spellings = displayableSpellings
+        let spellingSize = spellings.isEmpty ? 0 : Self.spellingHeight
+        layoutCard(spellings: spellings)
         let notice = session.isComposing ? session.notice : ""
         bar.showsLabel = spellingSize == 0 && !notice.isEmpty
-        spellingRow.show(session.spellings, selected: session.spellingIndex)
+        spellingRow.show(spellings, selected: session.spellingIndex)
         keys.setComposing(session.isComposing, choosingMark: session.offerSelection != nil)
         let expanded = session.expanded && !session.items.isEmpty
         if expanded { grid.show(session.items) }
@@ -823,7 +830,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     /// The result takes the bar's place; the bar comes back under it while typing the reply.
-    private func layoutCard() {
+    private func layoutCard(spellings: [String]? = nil) {
         let showing = !card.isHidden
         let typing = session.map { $0.isComposing || !$0.items.isEmpty } ?? false
         let barShown = !showing || typing
@@ -833,6 +840,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         let cardSize = showing
             ? card.systemLayoutSizeFitting(CGSize(width: view.bounds.width, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
             : 0
+        let visibleSpellings = spellings ?? displayableSpellings
+        let spellingSize = visibleSpellings.isEmpty ? 0 : Self.spellingHeight
         if spellingRowHeight.constant != spellingSize { spellingRowHeight.constant = spellingSize }
         let height = keysHeight + barSize + cardSize + spellingSize
         if heightConstraint?.constant != height { heightConstraint?.constant = height }
