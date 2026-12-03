@@ -9542,3 +9542,8 @@ commuter
 orthopedic
 disagreement
 tyrosine
+macOS
+iOS
+GitHub
+ChatGPT
+OpenAI

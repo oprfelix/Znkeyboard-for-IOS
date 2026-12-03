@@ -84,6 +84,10 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     private let clipboardButton = ToolIconButton(type: .system)
     private let phrasesButton = ToolIconButton(type: .system)
     private let helpButton = ToolIconButton(type: .system)
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+    var onDiagnosticRefresh: ((Double) -> Void)?
+    var onDiagnosticPlacement: ((Double) -> Void)?
+#endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -248,6 +252,14 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
 
     /// [translatable]: the 文A shows beside the candidates.
     func show(label text: String, items: [String], fixTitle: String?, expanded: Bool, selected: Int? = nil, translatable: Bool = false) {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let diagnosticStart = onDiagnosticRefresh == nil ? 0.0 : ProcessInfo.processInfo.systemUptime
+        defer {
+            if let onDiagnosticRefresh {
+                onDiagnosticRefresh((ProcessInfo.processInfo.systemUptime - diagnosticStart) * 1000)
+            }
+        }
+#endif
         selectedItem = selected
         let geometryChanged = self.items != items || presentedFixTitle != fixTitle || presentedTranslatable != translatable
         if geometryChanged {
@@ -312,6 +324,14 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
 
     /// Lays the row out by hand, this runs on every key. Only what can be seen soon is placed.
     private func placeItems() {
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        let diagnosticStart = onDiagnosticPlacement == nil ? 0.0 : ProcessInfo.processInfo.systemUptime
+        defer {
+            if let onDiagnosticPlacement {
+                onDiagnosticPlacement((ProcessInfo.processInfo.systemUptime - diagnosticStart) * 1000)
+            }
+        }
+#endif
         placedSize = scroller.bounds.size
         placed = 0
         rowEnd = 0

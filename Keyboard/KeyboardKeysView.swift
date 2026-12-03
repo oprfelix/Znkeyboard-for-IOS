@@ -1304,7 +1304,7 @@ final class KeyboardKeysView: UIView {
 final class Stage3Timing {
     enum Metric: String, CaseIterable {
         case touchBegin, touchEnd, touchDelivery, touchToPressed, layout, transactionFlush
-        case hitAndSelection, touchCosts, touchDecode, touchLearn
+        case hitAndSelection, touchCosts, touchDecode, touchLearn, candidateRefresh, candidatePlacement
     }
 
     struct Entry: Sendable {

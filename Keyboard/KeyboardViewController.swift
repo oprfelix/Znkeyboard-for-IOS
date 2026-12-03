@@ -229,11 +229,17 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     #if DEBUG || ZN_INTERNAL_PERFORMANCE
     /// The containing app changes this opt-in setting; a reopened keyboard starts a new window.
+    private var diagnosticMemoryTimer: Timer?
+
     private func configureStage3Timing() {
         let enabled = SharedSettings.stage3DiagnosticsEnabled
         guard enabled else {
+            diagnosticMemoryTimer?.invalidate()
+            diagnosticMemoryTimer = nil
             keys.onStage3Timing = nil
             keys.onStage3Timeline = nil
+            bar.onDiagnosticRefresh = nil
+            bar.onDiagnosticPlacement = nil
             typing.learner.onTouchLearnTime = nil
             session?.onDiagnosticTimeline = nil
             stage3Timing = nil
@@ -249,8 +255,35 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         session?.onDiagnosticTimeline = { [weak self] event, uptime in
             self?.stage3Timing?.mark(event, at: uptime)
         }
+        bar.onDiagnosticRefresh = { [weak self] milliseconds in
+            self?.stage3Timing?.add(.candidateRefresh, milliseconds: milliseconds)
+        }
+        bar.onDiagnosticPlacement = { [weak self] milliseconds in
+            self?.stage3Timing?.add(.candidatePlacement, milliseconds: milliseconds)
+        }
         typing.learner.onTouchLearnTime = { [weak self] milliseconds in
             self?.stage3Timing?.add(.touchLearn, milliseconds: milliseconds)
+        }
+        if viewIfLoaded?.window != nil, diagnosticMemoryTimer == nil {
+            let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+                self?.sampleDiagnosticMemory()
+            }
+            RunLoop.main.add(timer, forMode: .default)
+            diagnosticMemoryTimer = timer
+        }
+    }
+
+    private func sampleDiagnosticMemory() {
+        guard SharedSettings.stage3DiagnosticsEnabled, let stage3Timing else {
+            configureStage3Timing()
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let footprint = Self.memoryFootprintMB()
+        perf.memoryPeak = max(perf.memoryPeak, footprint)
+        stage3Timing.mark("memory.physFootprintMB=\(String(format: "%.1f", footprint))", at: now)
+        if let counts = session?.cacheCounts {
+            stage3Timing.mark("cache.entries fit=\(counts.fit) exact=\(counts.exact) nineKey=\(counts.nineKey)", at: now)
         }
     }
     #endif
@@ -393,6 +426,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         super.viewDidAppear(animated)
         view.window?.isMultipleTouchEnabled = true
         freeTouches()
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        configureStage3Timing()
+#endif
     }
 
     override func viewDidLayoutSubviews() {
@@ -423,6 +459,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+        diagnosticMemoryTimer?.invalidate()
+        diagnosticMemoryTimer = nil
+#endif
         session?.invalidateRerank()
         bar.cancelCandidateInteraction()
         grid.cancelCandidateInteraction()

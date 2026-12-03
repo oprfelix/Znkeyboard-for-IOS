@@ -17,6 +17,78 @@ public struct Match {
     public let uses: Int
 }
 
+/// A deterministic, request-local limit for additional nine-key fuzzy index queries.
+@_spi(Testing) public final class NineKeyFuzzyQueryBudget {
+    private struct CodeHitsKey: Hashable {
+        let lexicon: ObjectIdentifier
+        let version: Int
+        let digits: String
+    }
+
+    public let limit: Int
+    public private(set) var used = 0
+    /// Counts physical `codeHits` calls and request-local reuse, separately from signature probes.
+    @_spi(Testing) public private(set) var dictionaryQueryCount = 0
+    @_spi(Testing) public private(set) var codeHitCacheHitCount = 0
+    private let codeHitCacheEnabled: Bool
+    private let tracksQueryCounts: Bool
+    private var codeHitCache: [CodeHitsKey: [Int]] = [:]
+
+    /// The cache belongs to this request budget. Production creates one budget per decode request.
+    /// Tests may disable reuse to compare exact candidate output and probe consumption.
+    public init(limit: Int = 32, cacheCodeHits: Bool = true, trackQueryCounts: Bool = false) {
+        self.limit = min(32, max(0, limit))
+        self.codeHitCacheEnabled = cacheCodeHits
+        self.tracksQueryCounts = trackQueryCounts
+    }
+
+    func consume() -> Bool {
+        guard used < limit else { return false }
+        used += 1
+        return true
+    }
+
+    func codeHits(for digits: String, lexicon: ObjectIdentifier, version: Int,
+                  query: () -> [Int]) -> [Int] {
+        let key = CodeHitsKey(lexicon: lexicon, version: version, digits: digits)
+        if codeHitCacheEnabled, let cached = codeHitCache[key] {
+            if tracksQueryCounts { codeHitCacheHitCount += 1 }
+            return cached
+        }
+        if tracksQueryCounts { dictionaryQueryCount += 1 }
+        let hits = query()
+        if codeHitCacheEnabled { codeHitCache[key] = hits }
+        return hits
+    }
+}
+
+@_spi(Testing) public enum NineKeyMatchSource: Equatable {
+    case exactFull
+    case exactInitials
+    case fuzzy
+}
+
+@_spi(Testing) public struct NineKeySentenceMatch {
+    public let match: Match
+    public let consumedDigits: Int
+    public let source: NineKeyMatchSource
+    public let stableOrder: Int
+}
+
+private struct NineKeySentenceIdentity: Hashable {
+    let text: String
+    let syllables: [String]
+    let id: Int
+    let trade: Bool
+
+    init(_ word: Word) {
+        text = word.text
+        syllables = word.syllables
+        id = word.id
+        trade = word.trade
+    }
+}
+
 /// One typed piece: a whole syllable that must match exactly, or the start of one.
 public struct LexiconPiece {
     public let text: String
@@ -64,6 +136,11 @@ public struct FuzzyRules: OptionSet, Hashable {
 
 /// Lookups over [MappedDictionary] the way PinyinDictionary.kt answers them.
 public final class PinyinLexicon {
+    public struct CacheCounts: Sendable {
+        public let fit: Int
+        public let exact: Int
+        public let nineKey: Int
+    }
     public let dictionary: MappedDictionary
     public let model: LanguageModel?
     public let fuzzy: FuzzyRules
@@ -72,6 +149,10 @@ public final class PinyinLexicon {
     private let syllablePrefixes: Set<String>
     private let rawNames: [String]
     private let normalizedNames: [String]
+    /// At most four dictionary spellings for each enabled fuzzy equivalence class.
+    /// Built once per lexicon and never mutated after initialization.
+    private let fuzzySpellingsByNormalized: [String: [String]]
+    private let fuzzySyllableCodes: [String]
     private let normalizedIds: [Int]
     private let normalizedIndex: [String: Int]
     private let syllableIndex: [String: Int]
@@ -79,6 +160,37 @@ public final class PinyinLexicon {
     private var exactCache: [String: [Bool]] = [:]
     private var nineKeyWordCache: [String: [(match: Match, byInitials: Bool)]] = [:]
     private var nineKeyVersion = -1
+    private let cacheCountLock = NSLock()
+    private var fitCacheCount = 0
+    private var exactCacheCount = 0
+    private var nineKeyCacheCount = 0
+
+    /// Thread-safe counts for diagnostics; the cache dictionaries remain decoder-owner confined.
+    public var cacheCounts: CacheCounts {
+        cacheCountLock.lock()
+        defer { cacheCountLock.unlock() }
+        return CacheCounts(fit: fitCacheCount, exact: exactCacheCount, nineKey: nineKeyCacheCount)
+    }
+
+    private enum CacheKind {
+        case fit, exact, nineKey
+    }
+
+    private func noteCacheInsertion(_ cache: CacheKind) {
+        cacheCountLock.lock()
+        switch cache {
+        case .fit: fitCacheCount += 1
+        case .exact: exactCacheCount += 1
+        case .nineKey: nineKeyCacheCount += 1
+        }
+        cacheCountLock.unlock()
+    }
+
+    private func resetNineKeyCacheCount() {
+        cacheCountLock.lock()
+        nineKeyCacheCount = 0
+        cacheCountLock.unlock()
+    }
 
     /// What the user's picks changed: dictionary rows, and phrases the dictionary lacks.
     private struct Learned {
@@ -109,6 +221,9 @@ public final class PinyinLexicon {
         self.model = model.flatMap { $0.words == dictionary.words ? $0 : nil }
         let names = dictionary.syllableNames
         let folded = names.map(fuzzy.normalize)
+        let spellingGroups = Dictionary(grouping: names, by: fuzzy.normalize)
+        fuzzySpellingsByNormalized = spellingGroups.mapValues { Array(Set($0).sorted().prefix(4)) }
+        fuzzySyllableCodes = Array(Set(names.map(NineKey.code))).sorted()
         var index: [String: Int] = [:]
         for name in folded where index[name] == nil { index[name] = index.count }
         var prefixes = Set<String>()
@@ -299,6 +414,7 @@ public final class PinyinLexicon {
             return normalizedNames[id].hasPrefix(normalized) || rawNames[id].hasPrefix(piece.text)
         }
         fitCache[key] = fits
+        noteCacheInsertion(.fit)
         return fits
     }
 
@@ -311,6 +427,7 @@ public final class PinyinLexicon {
         let whole = !piece.isPrefix || rawSyllables.contains(piece.text)
         let exact: [Bool] = rawNames.map { whole ? $0 == piece.text : $0.hasPrefix(piece.text) }
         exactCache[key] = exact
+        noteCacheInsertion(.exact)
         return exact
     }
 
@@ -318,6 +435,16 @@ public final class PinyinLexicon {
         let wanted = pieces.map { normalizedIndex[fuzzy.normalize($0.text)] ?? -1 }
         let fits = pieces.map(syllablesFitting)
         let asTyped = fuzzy.isEmpty ? [] : pieces.map(syllablesAsTyped)
+        func syllableIDs(_ hit: Int) -> [Int] {
+            hit >= 0 ? dictionary.syllableIds(at: hit).map(Int.init) : built[-1 - hit].raw.map { syllableIndex[$0] ?? 0 }
+        }
+        func fuzzyMismatchCount(_ hit: Int) -> Int {
+            guard !asTyped.isEmpty else { return 0 }
+            let syllables = syllableIDs(hit)
+            return pieces.indices.reduce(into: 0) { count, index in
+                if index < syllables.count && !asTyped[index][syllables[index]] { count += 1 }
+            }
+        }
         var found: [Int] = []
         for key in initialsKeys(pieces) {
             for row in dictionary.rows(initials: key) {
@@ -332,23 +459,20 @@ public final class PinyinLexicon {
             let ids = built[index].raw.map { syllableIndex[$0] ?? 0 }
             if pieces.indices.allSatisfy({ fits[$0][ids[$0]] }) { found.append(-1 - index) }
         }
+        var fuzzyOrderData: [Int: (score: Float, mismatches: Int)] = [:]
         if asTyped.isEmpty {
             found.sort(by: isBetter)
         } else {
             // What was typed comes first: a word read only through a fuzzy rule (li for ni) counts
             // as much less used, so it follows the words spelled as typed unless far more common.
-            func ids(_ hit: Int) -> [Int] {
-                hit >= 0 ? dictionary.syllableIds(at: hit).map(Int.init) : built[-1 - hit].raw.map { syllableIndex[$0] ?? 0 }
+            func orderData(_ hit: Int) -> (score: Float, mismatches: Int) {
+                let mismatches = fuzzyMismatchCount(hit)
+                let base = hit >= 0 ? score(hit) : built[-1 - hit].score
+                return (base - Self.fuzzyPenalty * Float(mismatches), mismatches)
             }
-            func value(_ hit: Int) -> Float {
-                let syllables = ids(hit)
-                var fuzzyCount = 0
-                for i in pieces.indices where i < syllables.count && !asTyped[i][syllables[i]] { fuzzyCount += 1 }
-                return (hit >= 0 ? score(hit) : built[-1 - hit].score) - Self.fuzzyPenalty * Float(fuzzyCount)
-            }
-            let values = Dictionary(found.map { ($0, value($0)) }, uniquingKeysWith: { a, _ in a })
+            fuzzyOrderData = Dictionary(found.map { ($0, orderData($0)) }, uniquingKeysWith: { a, _ in a })
             found.sort { a, b in
-                let x = values[a]!, y = values[b]!
+                let x = fuzzyOrderData[a]!.score, y = fuzzyOrderData[b]!.score
                 return x != y ? x > y : isBetter(a, b)
             }
         }
@@ -360,7 +484,21 @@ public final class PinyinLexicon {
             }
             found = found.filter(exactLast) + found.filter { !exactLast($0) }
         }
-        return found.prefix(limit).map(match)
+        guard !fuzzy.isEmpty, !asTyped.isEmpty, limit > 1, found.count > limit else {
+            return found.prefix(limit).map(match)
+        }
+        let selected = Array(found.prefix(limit))
+        guard let last = selected.last, fuzzyOrderData[last]!.mismatches == 0,
+              selected.filter({ fuzzyOrderData[$0]!.mismatches == 0 }).count > 1,
+              let overflowFuzzy = found.dropFirst(limit).first(where: { fuzzyOrderData[$0]!.mismatches > 0 }) else {
+            return selected.map(match)
+        }
+        // Reserve one tail slot only when it currently holds an exact result. Keep the original
+        // relative order and score of retained exact/fuzzy matches; only selection changes.
+        var reserved = selected
+        reserved.removeLast()
+        reserved.append(overflowFuzzy)
+        return reserved.map(match)
     }
 
     private func isBetter(_ a: Int, _ b: Int) -> Bool {
@@ -410,6 +548,7 @@ public final class PinyinLexicon {
     func nineKeyWords(_ digits: String, limit: Int) -> [(match: Match, byInitials: Bool)] {
         if nineKeyVersion != version || nineKeyWordCache.count > Self.maxNineKeyCache {
             nineKeyWordCache.removeAll()
+            resetNineKeyCacheCount()
             nineKeyVersion = version
         }
         let key = "\(digits)/\(limit)"
@@ -419,7 +558,127 @@ public final class PinyinLexicon {
         let short = codeHits(code, initials: true).prefix(limit).map { (match: match($0), byInitials: true) }
         let found = full + short
         nineKeyWordCache[key] = found
+        noteCacheInsertion(.nineKey)
         return found
+    }
+
+    /// Exact nine-key paths are returned unchanged. Fuzzy full-code hits may fill the same
+    /// per-path allowance, reserving at most two slots when exact full-code hits fill it.
+    /// The caller owns [budget] for one complete sentence decode; no state is shared here.
+    @_spi(Testing) public func nineKeySentenceMatches(_ digits: String, limit: Int,
+                                                      budget: NineKeyFuzzyQueryBudget) -> [NineKeySentenceMatch] {
+        let exact = nineKeyWords(digits, limit: limit)
+        let exactFull = exact.filter { !$0.byInitials }
+        let exactInitials = exact.filter(\.byInitials)
+        guard !fuzzy.isEmpty, budget.used < budget.limit, limit > 0 else {
+            return (exactFull + exactInitials).enumerated().map {
+                NineKeySentenceMatch(match: $0.element.match, consumedDigits: digits.utf8.count,
+                                     source: $0.element.byInitials ? .exactInitials : .exactFull,
+                                     stableOrder: $0.offset)
+            }
+        }
+
+        let fuzzy = nineKeySentenceFuzzyHits(digits, budget: budget)
+        var seenCandidates = Set(exact.map { NineKeySentenceIdentity($0.match.word) })
+        let distinctFuzzy = fuzzy.filter { seenCandidates.insert(NineKeySentenceIdentity($0.word)).inserted }
+        var selectedFull = exactFull
+        var selectedFuzzy: [(match: Match, order: Int)] = []
+        if exactFull.count >= limit {
+            // A one-entry no-model shortlist must remain exact-first.
+            let reserveLimit = limit > 1 ? 2 : 0
+            let reserved = Array(distinctFuzzy.prefix(reserveLimit))
+            if !reserved.isEmpty {
+                selectedFull = Array(exactFull.prefix(limit - reserved.count))
+                selectedFuzzy = reserved.enumerated().map { ($0.element, $0.offset) }
+            }
+        } else {
+            let available = max(0, limit - exactFull.count)
+            selectedFuzzy = Array(distinctFuzzy.prefix(available)).enumerated().map { ($0.element, $0.offset) }
+        }
+
+        var result: [NineKeySentenceMatch] = []
+        result.reserveCapacity(selectedFull.count + selectedFuzzy.count + exactInitials.count)
+        for item in selectedFull {
+            result.append(NineKeySentenceMatch(match: item.match, consumedDigits: digits.utf8.count,
+                                               source: .exactFull, stableOrder: result.count))
+        }
+        for item in selectedFuzzy {
+            result.append(NineKeySentenceMatch(match: item.match, consumedDigits: digits.utf8.count,
+                                               source: .fuzzy, stableOrder: result.count))
+        }
+        for item in exactInitials {
+            result.append(NineKeySentenceMatch(match: item.match, consumedDigits: digits.utf8.count,
+                                               source: .exactInitials, stableOrder: result.count))
+        }
+        return result
+    }
+
+    /// Full, completed-syllable fuzzy aliases only. Each call shares the enclosing decode's
+    /// budget, so work cannot reset for every DP substring.
+    private func nineKeySentenceFuzzyHits(_ digits: String, budget: NineKeyFuzzyQueryBudget) -> [Match] {
+        guard !digits.isEmpty, !fuzzy.isEmpty, budget.used < budget.limit else { return [] }
+        let typed = Array(digits)
+        var parseStates = 0
+        let maxParseStates = 192
+        var signatures = Set<String>()
+        var found: [Int] = []
+
+        func query(_ codes: [String], _ spellings: [String]) {
+            guard budget.used < budget.limit, codes.count == spellings.count else { return }
+            let normalized = spellings.map(fuzzy.normalize)
+            for index in spellings.indices {
+                guard budget.used < budget.limit else { return }
+                guard let aliases = fuzzySpellingsByNormalized[normalized[index]] else { continue }
+                for alias in aliases where alias != spellings[index] {
+                    guard budget.used < budget.limit else { return }
+                    let aliasCode = NineKey.code(alias)
+                    guard aliasCode != codes[index] else { continue }
+                    var queryCodes = codes
+                    queryCodes[index] = aliasCode
+                    let key = queryCodes.joined() + "|" + spellings.joined(separator: ",")
+                    guard signatures.insert(key).inserted else { continue }
+                    // Consume immediately before the one extra dictionary index query.
+                    guard budget.consume() else { return }
+                    let queryCode = queryCodes.joined()
+                    for hit in budget.codeHits(for: queryCode, lexicon: ObjectIdentifier(self), version: version,
+                                               query: { codeHits(Array(queryCode.utf8), initials: false) }) {
+                        let raw = rawSyllables(hit)
+                        guard raw.count == spellings.count,
+                              spellings.indices.allSatisfy({ fuzzy.normalize(raw[$0]) == normalized[$0] }) else { continue }
+                        let mismatches = spellings.indices.filter { NineKey.code(raw[$0]) != NineKey.code(spellings[$0]) }
+                        guard mismatches.count == 1, mismatches[0] == index else { continue }
+                        found.append(hit)
+                    }
+                }
+            }
+        }
+
+        func walk(_ at: Int, _ codes: [String], _ spellings: [String]) {
+            guard budget.used < budget.limit, parseStates < maxParseStates else { return }
+            parseStates += 1
+            if at == typed.count {
+                query(codes, spellings)
+                return
+            }
+            let longest = min(Self.maxCodeLength, typed.count - at)
+            for length in stride(from: longest, through: 1, by: -1) {
+                let code = String(typed[at..<(at + length)])
+                guard let names = syllablesByCode[code] else { continue }
+                for name in names {
+                    walk(at + length, codes + [code], spellings + [name])
+                    if budget.used >= budget.limit || parseStates >= maxParseStates { return }
+                }
+            }
+        }
+
+        walk(0, [], [])
+        var seen = Set<NineKeySentenceIdentity>()
+        let unique = found.filter { seen.insert(NineKeySentenceIdentity(match($0).word)).inserted }
+        return unique.enumerated().sorted { left, right in
+            if isBetter(left.element, right.element) { return true }
+            if isBetter(right.element, left.element) { return false }
+            return left.offset < right.offset
+        }.map { match($0.element) }
     }
 
     /// Words for 9-key input: [locked] syllables picked from the spelling list, then [digits]
@@ -432,6 +691,108 @@ public final class PinyinLexicon {
         let typed = Array(digits)
         var seen = Set<String>()
         var result: [(word: Word, digits: Int)] = []
+
+        // This budget is local to this one nineKeyMatches call, not the full key request.
+        // Complete T9 code positions are expanded only; an unfinished syllable is never aliased.
+        let typedCodeLength = lockedCode.utf8.count + typed.count
+        let fuzzyQueryLimit = min(32, 3 * max(1, typedCodeLength))
+        var fuzzyQueryCount = 0
+        var fuzzyParseStates = 0
+        var fuzzyCompletionStates = 0
+        let maxFuzzyParseStates = 192
+        let maxFuzzyCompletionStates = 96
+        var fuzzyQuerySignatures = Set<String>()
+
+        func fuzzyHits(for digitPrefix: [Character], used: Int, allowCompletion: Bool) -> [Int] {
+            guard !fuzzy.isEmpty, fuzzyQueryCount < fuzzyQueryLimit,
+                  !locked.isEmpty || !digitPrefix.isEmpty else { return [] }
+            guard locked.allSatisfy({ rawSyllables.contains($0) }) else { return [] }
+
+            var found: [Int] = []
+            let original = locked + []
+            let lockedCodes = locked.map(NineKey.code)
+
+            func query(_ expectedDigits: [String], _ expectedSpellings: [String],
+                       completedTailCode: String? = nil) {
+                guard fuzzyQueryCount < fuzzyQueryLimit,
+                      expectedDigits.count == expectedSpellings.count else { return }
+                let expectedNormalized = expectedSpellings.map(fuzzy.normalize)
+                let spellings = original + expectedSpellings
+                let baseCodes = lockedCodes + expectedDigits
+                guard spellings.count == baseCodes.count else { return }
+                for index in spellings.indices {
+                    guard fuzzyQueryCount < fuzzyQueryLimit else { return }
+                    let normalized = fuzzy.normalize(spellings[index])
+                    guard let aliases = fuzzySpellingsByNormalized[normalized], aliases.count > 1 else { continue }
+                    for alias in aliases where alias != spellings[index] {
+                        guard fuzzyQueryCount < fuzzyQueryLimit else { return }
+                        let aliasCode = NineKey.code(alias)
+                        guard aliasCode != baseCodes[index] else { continue }
+                        var queryCodes = baseCodes
+                        queryCodes[index] = aliasCode
+                        if let completedTailCode { queryCodes.append(completedTailCode) }
+                        let queryCode = queryCodes.joined()
+                        let originalCode = lockedCode + String(digitPrefix)
+                        let signature = queryCode + "|" + spellings.joined(separator: ",") + "|" + (completedTailCode ?? "")
+                        guard queryCode != originalCode, fuzzyQuerySignatures.insert(signature).inserted else { continue }
+                        fuzzyQueryCount += 1
+                        let expectedCount = spellings.count
+                        for hit in codeHits(Array(queryCode.utf8), initials: false) {
+                            let raw = rawSyllables(hit)
+                            let requiredCount = expectedCount + (completedTailCode == nil ? 0 : 1)
+                            guard raw.count == requiredCount, fits(raw, used) else { continue }
+                            guard spellings.indices.allSatisfy({ fuzzy.normalize(raw[$0]) == expectedNormalizedOrLocked($0, expectedNormalized) }) else { continue }
+                            if let completedTailCode {
+                                let tail = raw[expectedCount]
+                                guard NineKey.code(tail) == completedTailCode else { continue }
+                            }
+                            let mismatches = spellings.indices.filter { NineKey.code(raw[$0]) != NineKey.code(spellings[$0]) }
+                            guard mismatches.count == 1, mismatches[0] == index else { continue }
+                            found.append(hit)
+                        }
+                    }
+                }
+            }
+
+            func walk(_ at: Int, _ codes: [String], _ spellings: [String]) {
+                guard fuzzyQueryCount < fuzzyQueryLimit, fuzzyParseStates < maxFuzzyParseStates else { return }
+                fuzzyParseStates += 1
+                if at == digitPrefix.count {
+                    query(codes, spellings)
+                    return
+                }
+
+                let remaining = digitPrefix.count - at
+                let longest = min(Self.maxCodeLength, remaining)
+                if longest > 0 {
+                    for length in stride(from: longest, through: 1, by: -1) {
+                        let code = String(digitPrefix[at..<(at + length)])
+                        guard let names = syllablesByCode[code] else { continue }
+                        for name in names {
+                            walk(at + length, codes + [code], spellings + [name])
+                            if fuzzyQueryCount >= fuzzyQueryLimit || fuzzyParseStates >= maxFuzzyParseStates { return }
+                        }
+                    }
+                }
+
+                guard allowCompletion, at < digitPrefix.count,
+                      fuzzyQueryCount < fuzzyQueryLimit else { return }
+                let tail = String(digitPrefix[at...])
+                for code in fuzzySyllableCodes where code.utf8.count > tail.utf8.count && code.hasPrefix(tail) {
+                    guard fuzzyQueryCount < fuzzyQueryLimit, fuzzyCompletionStates < maxFuzzyCompletionStates else { return }
+                    fuzzyCompletionStates += 1
+                    query(codes, spellings, completedTailCode: code)
+                    if fuzzyQueryCount >= fuzzyQueryLimit { return }
+                }
+            }
+
+            walk(0, [], [])
+            return found
+        }
+
+        func expectedNormalizedOrLocked(_ index: Int, _ numeric: [String]) -> String {
+            index < lockedNormalized.count ? lockedNormalized[index] : numeric[index - lockedNormalized.count]
+        }
 
         func fits(_ raw: [String], _ used: Int) -> Bool {
             if raw.count <= locked.count && used > 0 { return false }
@@ -458,9 +819,44 @@ public final class PinyinLexicon {
             }
         }
 
+        /// Keep exact hits first. When they alone fill this phase's cap, reserve at most two
+        /// remaining slots for distinct fuzzy hits; otherwise preserve the original merge path.
+        func takeExactFirst(_ exact: [Int], _ fuzzyHits: [Int], _ used: Int, _ limit: Int) {
+            guard !fuzzyHits.isEmpty, !fuzzy.isEmpty, limit > 0 else {
+                take(exact, used, limit)
+                return
+            }
+            var exactTopTexts = Set<String>()
+            for hit in exact {
+                let text = match(hit).word.text
+                if !seen.contains(text) { exactTopTexts.insert(text) }
+                if exactTopTexts.count >= limit { break }
+            }
+            guard exactTopTexts.count >= limit else {
+                take(exact + fuzzyHits, used, limit)
+                return
+            }
+
+            var reserved: [Int] = []
+            var reservedTexts = Set<String>()
+            for hit in fuzzyHits {
+                let text = match(hit).word.text
+                guard !seen.contains(text), !exactTopTexts.contains(text), reservedTexts.insert(text).inserted else { continue }
+                reserved.append(hit)
+                if reserved.count == 2 { break }
+            }
+            guard !reserved.isEmpty else {
+                take(exact, used, limit)
+                return
+            }
+            take(exact, used, limit - reserved.count)
+            take(reserved, used, reserved.count)
+        }
+
         // Every digit used. When that only spells single characters (64 → 你, 米…), 简拼 words
         // (64 → 你好) come after the first few rather than after all of them.
         let whole = codeHits(Array((lockedCode + digits).utf8), initials: false).filter { fits(rawSyllables($0), typed.count) }
+        let fuzzyWhole = fuzzyHits(for: typed, used: typed.count, allowCompletion: false)
         let singlesOnly = locked.isEmpty && !whole.isEmpty && whole.allSatisfy { rawSyllables($0).count == 1 }
         let short = locked.isEmpty && typed.count >= 2 ? codeHits(Array(digits.utf8), initials: true) : []
         if singlesOnly && typed.count >= 2 {
@@ -485,7 +881,7 @@ public final class PinyinLexicon {
             }
             take(Array(shortcuts[next...]), typed.count, Self.initialsLimit)
         }
-        take(whole, typed.count, Self.fullLimit)
+        takeExactFirst(whole, fuzzyWhole, typed.count, Self.fullLimit)
         // Then every other character, however many share the digits (5426: jian, lian, jiao…).
         take(whole.filter { rawSyllables($0).count == 1 }, typed.count, whole.count)
         // The last syllable still being typed: complete it from every syllable code it starts.
@@ -502,13 +898,16 @@ public final class PinyinLexicon {
                 }
             }
         }
-        take(growing.sorted(by: isBetter), typed.count, Self.fullLimit)
+        let fuzzyGrowing = fuzzyHits(for: typed, used: typed.count, allowCompletion: true)
+        takeExactFirst(growing.sorted(by: isBetter), fuzzyGrowing, typed.count, Self.fullLimit)
         take(short, typed.count, Self.initialsLimit)
         // A leading part of the digits; the rest stays for the next pick.
         if typed.count >= 2 {
             for used in stride(from: typed.count - 1, through: 1, by: -1) {
-                let hits = codeHits(Array((lockedCode + String(typed[..<used])).utf8), initials: false).filter { fits(rawSyllables($0), used) }
-                take(hits, used, used <= Self.maxCodeLength ? Self.singleLimit : Self.partialLimit)
+                let prefix = Array(typed[..<used])
+                let hits = codeHits(Array((lockedCode + String(prefix)).utf8), initials: false).filter { fits(rawSyllables($0), used) }
+                let fuzzyPartial = fuzzyHits(for: prefix, used: used, allowCompletion: false)
+                takeExactFirst(hits, fuzzyPartial, used, used <= Self.maxCodeLength ? Self.singleLimit : Self.partialLimit)
             }
         }
         // Everything locked and nothing typed after it.

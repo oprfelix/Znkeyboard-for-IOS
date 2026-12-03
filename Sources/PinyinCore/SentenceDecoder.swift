@@ -216,6 +216,14 @@ public final class SentenceDecoder {
     /// The best [limit] readings of 9-key [digits]: one code spells many words, so more words are
     /// tried for each run than for letters.
     func decodeNineKey(_ digits: String, before: Context?, limit: Int) -> [Sentence] {
+        let budget = NineKeyFuzzyQueryBudget(limit: lexicon.fuzzy.isEmpty ? 0 : 32)
+        return decodeNineKey(digits, before: before, limit: limit, fuzzyBudget: budget)
+    }
+
+    /// Testable internal overload; the budget is created once by the request owner and shared
+    /// across every reachable DP substring.
+    @_spi(Testing) public func decodeNineKey(_ digits: String, before: Context?, limit: Int,
+                                            fuzzyBudget: NineKeyFuzzyQueryBudget) -> [Sentence] {
         let typed = Array(digits)
         let n = typed.count
         if n < 2 || n > C.maxInput { return [] }
@@ -229,16 +237,41 @@ public final class SentenceDecoder {
         for start in 0..<n {
             let here = best[start]
             if here.isEmpty { continue }
-            for end in (start + 1)...min(n, start + C.maxNineKeyWordDigits) {
-                let found = lexicon.nineKeyWords(String(typed[start..<end]), limit: choices)
+            let last = min(n, start + C.maxNineKeyWordDigits)
+            func add(_ found: [NineKeySentenceMatch], endingAt end: Int) {
                 for step in here {
                     for candidate in found {
                         let match = candidate.match
-                        let extra = candidate.byInitials ? C.initialCost * Float(match.word.syllables.count) : 0
+                        let initial = candidate.source == .exactInitials
+                        guard candidate.consumedDigits == end - start else { continue }
+                        let extra = (initial ? C.initialCost * Float(match.word.syllables.count) : 0) +
+                            (candidate.source == .fuzzy ? C.fuzzyCost : 0)
                         if model != nil, best[end].count >= beam, best[end].last!.cost <= step.cost + C.lmWordCost + extra { continue }
                         let cost = step.cost + extra + wordCost(match, step.context, step.text, picksScale: picksScale)
                         relax(&best[end], Step(cost, step, match.word, [], match.word.id, match.word.text), beam)
                     }
+                }
+            }
+            if lexicon.fuzzy.isEmpty {
+                // Preserve the original exact-only query and expansion order byte-for-byte.
+                for end in (start + 1)...last {
+                    let found = lexicon.nineKeyWords(String(typed[start..<end]), limit: choices).map { item in
+                        NineKeySentenceMatch(match: item.match, consumedDigits: end - start,
+                                             source: item.byInitials ? .exactInitials : .exactFull,
+                                             stableOrder: 0)
+                    }
+                    add(found, endingAt: end)
+                }
+            } else {
+                // Spend the shared request budget on longest complete substrings first. The DP
+                // relaxation below remains in its original ascending end-position order.
+                var matchesByEnd: [Int: [NineKeySentenceMatch]] = [:]
+                for end in stride(from: last, through: start + 1, by: -1) {
+                    matchesByEnd[end] = lexicon.nineKeySentenceMatches(
+                        String(typed[start..<end]), limit: choices, budget: fuzzyBudget)
+                }
+                for end in (start + 1)...last {
+                    add(matchesByEnd[end] ?? [], endingAt: end)
                 }
             }
         }

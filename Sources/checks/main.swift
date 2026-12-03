@@ -210,6 +210,10 @@ func learningChecks(_ args: [String]) {
     check("forgetting moves it back", top("js").first != "建设", top("js"))
     let context = lexicon.matches([LexiconPiece("js", isPrefix: true)], limit: 1)
     _ = context
+    let cacheCounts = lexicon.cacheCounts
+    check("lexicon read-only cache counts track fit and exact lookups",
+          cacheCounts.fit > 0 && cacheCounts.exact > 0,
+          "fit=\(cacheCounts.fit) exact=\(cacheCounts.exact) nineKey=\(cacheCounts.nineKey)")
     let restored = PinyinUserData.decode(learner.data.encode())
     check("user data round-trips", restored != nil)
 
@@ -285,6 +289,396 @@ func fuzzyChecks(_ args: [String]) {
     let jian = loose.candidates("jian").prefix(6).map(\.text)
     check("jian offers no rare split like 积案", !jian.contains("积案") && !jian.contains("几案"), jian)
     check("fuzzy off keeps san apart", !strict.candidates("san").prefix(20).map(\.text).contains("上") && plain.contains("上"))
+    fullKeyFuzzyTruncationChecks(dict: dict, model: model)
+}
+
+/// Runtime evidence for whether one-syllable full-key fuzzy hits are generated before the
+/// production per-syllable candidate limit, and whether they survive candidate assembly.
+func fullKeyFuzzyTruncationChecks(dict: MappedDictionary, model: LanguageModel) {
+    let cases: [(FuzzyRules, String, String, String, String)] = [
+        (.zZh, "zi", "只", "zhi", "z/zh forward"), (.zZh, "zhi", "子", "zi", "z/zh reverse"),
+        (.cCh, "ci", "吃", "chi", "c/ch forward"), (.cCh, "chi", "此", "ci", "c/ch reverse"),
+        (.sSh, "si", "是", "shi", "s/sh forward"), (.sSh, "shi", "死", "si", "s/sh reverse"),
+        (.nL, "nan", "蓝", "lan", "n/l forward"), (.nL, "lan", "难", "nan", "n/l reverse"),
+        (.anAng, "fan", "放", "fang", "an/ang forward"), (.anAng, "fang", "翻", "fan", "an/ang reverse"),
+        (.enEng, "chen", "成", "cheng", "en/eng forward"), (.enEng, "cheng", "沉", "chen", "en/eng reverse"),
+        (.inIng, "yin", "应", "ying", "in/ing forward"), (.inIng, "ying", "因", "yin", "in/ing reverse"),
+    ]
+    func matchSignature(_ matches: [Match]) -> String {
+        matches.map {
+            "\($0.word.text)|\($0.word.syllables.joined(separator: ","))|\($0.word.id)|\($0.word.trade)|\($0.score.bitPattern)|\($0.learned.bitPattern)|\($0.uses)"
+        }.joined(separator: "\n")
+    }
+    func fuzzyCount(_ match: Match, input: String, lexicon: PinyinLexicon) -> Int {
+        guard let reading = match.word.syllables.first else { return 0 }
+        let whole = lexicon.rawSyllables.contains(input)
+        let typed = whole ? reading == input : reading.hasPrefix(input)
+        return typed ? 0 : 1
+    }
+    for (rule, input, target, rawReading, label) in cases {
+        let strictLexicon = PinyinLexicon(dictionary: dict, model: model, fuzzy: [])
+        let fuzzyLexicon = PinyinLexicon(dictionary: dict, model: model, fuzzy: rule)
+        let strictHits = strictLexicon.matches([LexiconPiece(input, isPrefix: true)], limit: 4096)
+        let wideHits = fuzzyLexicon.matches([LexiconPiece(input, isPrefix: true)], limit: 4096)
+        let strictRank = strictHits.firstIndex { $0.word.text == target && $0.word.syllables == [rawReading] }.map { $0 + 1 }
+        let strictOtherReadings = strictHits.filter { $0.word.text == target }.map { $0.word.syllables.joined(separator: ",") }
+        let wideRank = wideHits.firstIndex { $0.word.text == target && $0.word.syllables == [rawReading] }.map { $0 + 1 }
+        let exactHitCount = wideHits.filter { $0.word.syllables == [input] }.count
+        let fuzzyHitCount = wideHits.count - exactHitCount
+        let fuzzyOnlyRank = wideHits.filter { $0.word.syllables != [input] }
+            .firstIndex { $0.word.text == target && $0.word.syllables == [rawReading] }.map { $0 + 1 }
+        let strictOutput = PinyinEngine(lexicon: strictLexicon).candidates(input)
+        let strictOutputRank = strictOutput.firstIndex { $0.text == target && $0.syllables == [rawReading] }.map { $0 + 1 }
+        let output = PinyinEngine(lexicon: fuzzyLexicon).candidates(input)
+        let outputRank = output.firstIndex { $0.text == target && $0.syllables == [rawReading] }.map { $0 + 1 }
+        let decoded = SentenceDecoder(lexicon: fuzzyLexicon).decode(input, before: nil, limit: 8)
+        let decoderRank = decoded.firstIndex { $0.text == target && $0.parts.flatMap(\.syllables) == [rawReading] }.map { $0 + 1 }
+        let path = wideRank.map { $0 > 40 && outputRank == nil ? "truncated-after-wide-match" : "present-or-other-filter" }
+            ?? "not-generated-by-lexicon-match"
+        print("FUZZY-FULL-KEY \(label) input=\(input) target=\(target) expectedReading=\(rawReading) strictExpectedRank=\(strictRank.map(String.init) ?? "missing") strictOutputRank=\(strictOutputRank.map(String.init) ?? "missing") strictOtherReadings=\(strictOtherReadings) wideRank=\(wideRank.map(String.init) ?? "missing") fuzzyOnlyRank=\(fuzzyOnlyRank.map(String.init) ?? "missing") exactHits=\(exactHitCount) fuzzyHits=\(fuzzyHitCount) fullMatchCount=\(wideHits.count) engineRank=\(outputRank.map(String.init) ?? "missing") decoderRank=\(decoderRank.map(String.init) ?? "missing") path=\(path)")
+        check("full-key fuzzy target generated for \(label)", wideRank != nil,
+              wideHits.filter { $0.word.text == target }.map { ($0.word.syllables, $0.score, $0.learned, $0.uses) })
+
+        let limits = [0, 1, 2, 6, 8, 16, 20, 30, 40]
+        var reservationMatches = true
+        var ruleOffMatches = true
+        for limit in limits {
+            var expected = Array(wideHits.prefix(limit))
+            if limit > 1, wideHits.count > limit,
+               let last = expected.last, fuzzyCount(last, input: input, lexicon: fuzzyLexicon) == 0,
+               expected.filter({ fuzzyCount($0, input: input, lexicon: fuzzyLexicon) == 0 }).count > 1,
+               let overflowFuzzy = wideHits.dropFirst(limit).first(where: { fuzzyCount($0, input: input, lexicon: fuzzyLexicon) > 0 }) {
+                expected.removeLast()
+                expected.append(overflowFuzzy)
+            }
+            let limited = fuzzyLexicon.matches([LexiconPiece(input, isPrefix: true)], limit: limit)
+            reservationMatches = reservationMatches && limited.count <= limit &&
+                matchSignature(limited) == matchSignature(expected)
+
+            let strictWide = strictLexicon.matches([LexiconPiece(input, isPrefix: true)], limit: 4096)
+            let strictLimited = strictLexicon.matches([LexiconPiece(input, isPrefix: true)], limit: limit)
+            ruleOffMatches = ruleOffMatches && strictLimited.count <= limit &&
+                matchSignature(strictLimited) == matchSignature(Array(strictWide.prefix(limit)))
+        }
+        check("fuzzy reservation preserves order and metadata at limits 0/1/2/6/8/16/20/30/40 \(label)", reservationMatches)
+        check("rule-off path remains exact prefix at limits 0/1/2/6/8/16/20/30/40 \(label)", ruleOffMatches)
+    }
+
+    let shiLexicon = PinyinLexicon(dictionary: dict, model: model, fuzzy: .sSh)
+    let shiWide = shiLexicon.matches([LexiconPiece("shi", isPrefix: true)], limit: 4096)
+    let shiFinal = PinyinEngine(lexicon: shiLexicon).candidates("shi")
+    let death = shiFinal.first { $0.text == "死" }
+    let deathMatch = shiLexicon.matches([LexiconPiece("shi", isPrefix: true)], limit: 40)
+        .first { $0.word.text == "死" && $0.word.syllables == ["si"] }
+    check("reserved shi candidate reaches final engine list with original metadata",
+          shiWide.firstIndex { $0.word.text == "死" && $0.word.syllables == ["si"] } == 46 &&
+          deathMatch?.word.syllables == ["si"] && death != nil && death?.syllables == ["si"] &&
+          death?.consumed == 3 && death?.id == deathMatch?.word.id && death?.parts == nil && death?.spelling == nil)
+    check("reserved result keeps limit and the top exact relative order",
+          shiLexicon.matches([LexiconPiece("shi", isPrefix: true)], limit: 40).count == 40 &&
+          matchSignature(Array(shiWide.prefix(39))) == matchSignature(
+            shiLexicon.matches([LexiconPiece("shi", isPrefix: true)], limit: 40).filter {
+                fuzzyCount($0, input: "shi", lexicon: shiLexicon) == 0
+            }))
+
+    let learnedShiLexicon = PinyinLexicon(dictionary: dict, model: model, fuzzy: .sSh)
+    learnedShiLexicon.learn("死", ["si"], uses: 9)
+    let learnedWide = learnedShiLexicon.matches([LexiconPiece("shi", isPrefix: true)], limit: 4096)
+    let learnedLimited = learnedShiLexicon.matches([LexiconPiece("shi", isPrefix: true)], limit: 40)
+    let learnedDeath = learnedLimited.first { $0.word.text == "死" && $0.word.syllables == ["si"] }
+    let learnedDeathWide = learnedWide.first { $0.word.text == "死" && $0.word.syllables == ["si"] }
+    check("learning score and use count survive fuzzy reservation",
+          learnedDeath?.uses == 9 && learnedDeath?.score == learnedDeathWide?.score &&
+          learnedDeath?.learned == learnedDeathWide?.learned && (learnedDeath?.learned ?? 0) > 0)
+}
+
+func nineKeyFuzzyChecks(_ args: [String]) {
+    guard args.count > 2 else { print("nine-key fuzzy checks skipped: pass dict.bin and lm.bin"); return }
+    guard let dict = MappedDictionary(path: args[1]), let model = LanguageModel(path: args[2]) else { fatalError("load") }
+    let cases: [(FuzzyRules, String, String, String, String)] = [
+        (.zZh, "zi", "只", "zhi", "z/zh forward"), (.zZh, "zhi", "子", "zi", "z/zh reverse"),
+        (.cCh, "ci", "吃", "chi", "c/ch forward"), (.cCh, "chi", "此", "ci", "c/ch reverse"),
+        (.sSh, "si", "是", "shi", "s/sh forward"), (.sSh, "shi", "死", "si", "s/sh reverse"),
+        (.nL, "nan", "蓝", "lan", "n/l forward"), (.nL, "lan", "难", "nan", "n/l reverse"),
+        (.anAng, "fan", "放", "fang", "an/ang forward"), (.anAng, "fang", "翻", "fan", "an/ang reverse"),
+        (.enEng, "chen", "成", "cheng", "en/eng forward"), (.enEng, "cheng", "沉", "chen", "en/eng reverse"),
+        (.inIng, "yin", "应", "ying", "in/ing forward"), (.inIng, "ying", "因", "yin", "in/ing reverse"),
+    ]
+    for (rule, input, target, rawSyllable, label) in cases {
+        let strict = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: model, fuzzy: []))
+        let loose = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: model, fuzzy: rule))
+        let strictMatches = strict.nineKeyCandidates(input)
+        let looseMatches = loose.nineKeyCandidates(input)
+        let targetMatches = looseMatches.filter { $0.text == target }
+        let targetRank = looseMatches.firstIndex { $0.text == target }.map { $0 + 1 }
+        let rankText = targetRank.map(String.init) ?? "missing"
+        print("FUZZY-9 \(label) input=\(NineKey.code(input)) target=\(target) rank=\(rankText) total=\(looseMatches.count)")
+        check("nine-key fuzzy disabled \(label)", !strictMatches.contains { $0.text == target }, strictMatches.prefix(8).map(\.text))
+        check("nine-key fuzzy enabled \(label)",
+              targetMatches.count == 1 && targetMatches[0].syllables == [rawSyllable] &&
+              targetMatches[0].consumed == input.utf8.count && targetMatches[0].parts == nil &&
+              targetMatches[0].spelling == nil,
+              targetMatches.map { ($0.text, $0.syllables, $0.consumed) })
+    }
+
+    let standard = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: model, fuzzy: .standard))
+    let all = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: model, fuzzy: .all))
+    check("standard fuzzy rules exclude an/ang", !standard.nineKeyCandidates("fan").contains { $0.text == "放" })
+    check("all fuzzy rules enable an/ang", all.nineKeyCandidates("fan").contains { $0.text == "放" })
+    let combined = all.nineKeyCandidates("zi")
+    let combinedTarget = combined.filter { $0.text == "只" }
+    let combinedRank = combined.firstIndex { $0.text == "只" }.map { String($0 + 1) } ?? "missing"
+    print("FUZZY-9 combined zi target=只 rank=\(combinedRank) count=\(combinedTarget.count)")
+    check("combined rules surface target", !combinedTarget.isEmpty, combinedTarget.count)
+    check("combined rules emit target once", combinedTarget.count == 1, combinedTarget.count)
+    check("combined rules retain raw reading", combinedTarget.first?.syllables == ["zhi"], combinedTarget.first?.syllables as Any)
+    check("combined rules preserve consumed", combinedTarget.first?.consumed == 2, combinedTarget.first?.consumed as Any)
+
+    let exactAndPartial = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: model, fuzzy: .zZh))
+    let prefix = exactAndPartial.nineKeyCandidates("zi4")
+    check("fuzzy query does not consume an unfinished following syllable",
+          prefix.allSatisfy { $0.consumed <= 3 }, prefix.prefix(12).map { ($0.text, $0.consumed, $0.syllables) })
+}
+
+func nineKeySentenceFuzzyChecks(_ args: [String]) {
+    guard args.count > 2, let dictionary = MappedDictionary(path: args[1]),
+          let model = LanguageModel(path: args[2]) else {
+        print("nine-key sentence fuzzy checks skipped: pass dict.bin and lm.bin")
+        return
+    }
+    func signature(_ sentences: [SentenceDecoder.Sentence]) -> String {
+        sentences.map { sentence in
+            let parts = sentence.parts.map { "\($0.text):\($0.syllables.joined(separator: ",")):\($0.id):\($0.trade)" }
+                .joined(separator: ";")
+            return "\(sentence.text)|\(sentence.spelling)|\(sentence.cost.bitPattern)|\(parts)"
+        }.joined(separator: "\n")
+    }
+    func matchSignature(_ matches: [NineKeySentenceMatch]) -> String {
+        matches.map {
+            "\($0.match.word.text)|\($0.match.word.syllables.joined(separator: ","))|\($0.match.word.id)|\($0.match.word.trade)|\($0.consumedDigits)|\($0.source)|\($0.stableOrder)|\($0.match.score.bitPattern)|\($0.match.learned.bitPattern)|\($0.match.uses)"
+        }.joined(separator: "\n")
+    }
+    let cases: [(FuzzyRules, String, String, String, String)] = [
+        (.zZh, "zi", "只", "zhi", "z/zh forward"), (.zZh, "zhi", "子", "zi", "z/zh reverse"),
+        (.cCh, "ci", "吃", "chi", "c/ch forward"), (.cCh, "chi", "此", "ci", "c/ch reverse"),
+        (.sSh, "si", "是", "shi", "s/sh forward"), (.sSh, "shi", "死", "si", "s/sh reverse"),
+        (.nL, "nan", "蓝", "lan", "n/l forward"), (.nL, "lan", "难", "nan", "n/l reverse"),
+        (.anAng, "fan", "放", "fang", "an/ang forward"), (.anAng, "fang", "翻", "fan", "an/ang reverse"),
+        (.enEng, "chen", "成", "cheng", "en/eng forward"), (.enEng, "cheng", "沉", "chen", "en/eng reverse"),
+        (.inIng, "yin", "应", "ying", "in/ing forward"), (.inIng, "ying", "因", "yin", "in/ing reverse"),
+    ]
+    for (rule, input, target, raw, label) in cases {
+        let strictLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: [])
+        let strictDecoder = SentenceDecoder(lexicon: strictLexicon)
+        let strictBudget = NineKeyFuzzyQueryBudget(limit: 32)
+        let strict = strictDecoder.decodeNineKey(NineKey.code(input), before: nil, limit: 8,
+                                                 fuzzyBudget: strictBudget)
+        let looseLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: rule)
+        let looseDecoder = SentenceDecoder(lexicon: looseLexicon)
+        let digits = NineKey.code(input)
+        let budget = NineKeyFuzzyQueryBudget(limit: 32)
+        let loose = looseDecoder.decodeNineKey(digits, before: nil, limit: 8, fuzzyBudget: budget)
+        let rank = loose.firstIndex { $0.text == target }.map { $0 + 1 }
+        print("FUZZY-9-SENTENCE-ATOM \(label) digits=\(digits) target=\(target) rank=\(rank.map(String.init) ?? "missing") queries=\(budget.used)")
+        check("sentence fuzzy disabled \(label)", !strict.contains { $0.text == target } && strictBudget.used == 0,
+              strict.map(\.text))
+        let sentenceCandidates = looseLexicon.nineKeySentenceMatches(digits, limit: 16,
+                                                                      budget: NineKeyFuzzyQueryBudget(limit: 32))
+        let targetHits = sentenceCandidates.filter { $0.match.word.text == target && $0.source == .fuzzy }
+        let targetHit = targetHits.first
+        let exactReading = looseLexicon.matches([LexiconPiece(raw, isPrefix: false)], limit: 4096)
+            .first { $0.word.text == target }
+        check("sentence DP edge receives fuzzy hit and preserves metadata \(label)",
+              targetHits.count == 1 && targetHit?.match.word.syllables == [raw] &&
+              targetHit?.consumedDigits == digits.utf8.count && targetHit?.stableOrder == sentenceCandidates.firstIndex(where: { $0.match.word.text == target }) &&
+              targetHit?.match.score == exactReading?.score && targetHit?.match.learned == exactReading?.learned &&
+              targetHit?.match.uses == exactReading?.uses,
+              targetHits.map { ($0.match.word.text, $0.match.word.syllables, $0.consumedDigits, $0.stableOrder, $0.match.score, $0.match.learned, $0.match.uses) })
+    }
+
+    let phraseCases: [(FuzzyRules, String, String, [String], String)] = [
+        (.zZh, "zengfu", "政府", ["zheng", "fu"], "z/zh forward"),
+        (.zZh, "gongzhuo", "工作", ["gong", "zuo"], "z/zh reverse"),
+        (.cCh, "jiaoce", "轿车", ["jiao", "che"], "c/ch forward"),
+        (.cCh, "zhuche", "注册", ["zhu", "ce"], "c/ch reverse"),
+        (.sSh, "soufa", "守法", ["shou", "fa"], "s/sh forward"),
+        (.sSh, "weishuo", "猥琐", ["wei", "suo"], "s/sh reverse"),
+        (.nL, "zhuanni", "专利", ["zhuan", "li"], "n/l forward"),
+        (.nL, "lengli", "能力", ["neng", "li"], "n/l reverse"),
+        (.anAng, "shichan", "市场", ["shi", "chang"], "an/ang forward"),
+        (.anAng, "changpin", "产品", ["chan", "pin"], "an/ang reverse"),
+        (.enEng, "zhenfu", "政府", ["zheng", "fu"], "en/eng forward"),
+        (.enEng, "bumeng", "部门", ["bu", "men"], "en/eng reverse"),
+        (.inIng, "pinguo", "苹果", ["ping", "guo"], "in/ing forward"),
+        (.inIng, "weixing", "微信", ["wei", "xin"], "in/ing reverse"),
+    ]
+    for (rule, input, target, rawReadings, label) in phraseCases {
+        let lexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: rule)
+        let directBudget = NineKeyFuzzyQueryBudget(limit: 32)
+        let direct = lexicon.nineKeySentenceMatches(NineKey.code(input), limit: 16, budget: directBudget)
+        let budget = NineKeyFuzzyQueryBudget(limit: 32)
+        let sentences = SentenceDecoder(lexicon: lexicon)
+            .decodeNineKey(NineKey.code(input), before: nil, limit: 8, fuzzyBudget: budget)
+        let hits = sentences.filter { $0.text == target }
+        let rank = sentences.firstIndex { $0.text == target }.map { $0 + 1 }
+        let directTarget = direct.firstIndex { $0.match.word.text == target && $0.source == .fuzzy }.map { $0 + 1 }
+        print("FUZZY-9-SENTENCE \(label) digits=\(NineKey.code(input)) target=\(target) direct=\(directTarget.map(String.init) ?? "missing") rank=\(rank.map(String.init) ?? "missing") directQueries=\(directBudget.used) requestQueries=\(budget.used)")
+        check("multiword DP returns fuzzy sentence \(label)", hits.count == 1 &&
+              hits[0].parts.flatMap(\.syllables) == rawReadings, sentences.map { ($0.text, $0.spelling) })
+    }
+
+    let standardLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .standard)
+    let standardMatches = standardLexicon.nineKeySentenceMatches(
+        NineKey.code("fangdui"), limit: 16, budget: NineKeyFuzzyQueryBudget(limit: 32))
+    let all = SentenceDecoder(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .all))
+    let allBudget = NineKeyFuzzyQueryBudget(limit: 32)
+    let allFan = all.decodeNineKey(NineKey.code("fangdui"), before: nil, limit: 8, fuzzyBudget: allBudget)
+    check("standard sentence config excludes an/ang source", !standardMatches.contains {
+        $0.match.word.text == "反对" && $0.source == .fuzzy
+    })
+    check("all sentence config enables an/ang", allFan.contains { $0.text == "反对" } && allBudget.used <= 32)
+
+    let combinedLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .zZh)
+    let combined = combinedLexicon.nineKeySentenceMatches(NineKey.code("zi"), limit: 16,
+                                                           budget: NineKeyFuzzyQueryBudget(limit: 32))
+    let exactChild = combined.first { $0.match.word.text == "子" }
+    let fuzzySameKey = combined.filter { $0.match.word.text == "只" }
+    check("exact and fuzzy sentence hits coexist with one fuzzy target",
+          exactChild?.source == .exactFull && fuzzySameKey.count == 1 && fuzzySameKey[0].source == .fuzzy)
+    check("sentence fuzzy shortlist has unique texts and stable order",
+          Set(combined.map { "\($0.match.word.text)|\($0.match.word.syllables.joined(separator: ","))|\($0.match.word.id)|\($0.match.word.trade)" }).count == combined.count &&
+          combined.enumerated().allSatisfy { $0.element.stableOrder == $0.offset })
+
+    let zeroBudget = NineKeyFuzzyQueryBudget(limit: 0)
+    let zeroResult = SentenceDecoder(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .all))
+        .decodeNineKey(NineKey.code("zi"), before: nil, limit: 8, fuzzyBudget: zeroBudget)
+    let offResult = SentenceDecoder(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: []))
+        .decodeNineKey(NineKey.code("zi"), before: nil, limit: 8,
+                       fuzzyBudget: NineKeyFuzzyQueryBudget(limit: 32))
+    check("budget zero yields exact-only output and no extra queries",
+          zeroBudget.used == 0 && signature(zeroResult) == signature(offResult))
+
+    let oneBudget = NineKeyFuzzyQueryBudget(limit: 1)
+    _ = combinedLexicon.nineKeySentenceMatches(NineKey.code("zi"), limit: 16, budget: oneBudget)
+    check("sentence query budget one is consumed exactly once", oneBudget.used == 1)
+    check("sentence query budget cannot exceed the production cap",
+          NineKeyFuzzyQueryBudget(limit: .max).limit == 32)
+    let sharedBudget = NineKeyFuzzyQueryBudget(limit: 32)
+    for _ in 0..<64 {
+        _ = combinedLexicon.nineKeySentenceMatches(NineKey.code("zi"), limit: 16, budget: sharedBudget)
+    }
+    check("shared request budget stops at 32 across repeated substrings", sharedBudget.used == 32)
+    let afterExhaustion = combinedLexicon.nineKeySentenceMatches(NineKey.code("zi"), limit: 16, budget: sharedBudget)
+    check("budget exhaustion preserves exact candidates and adds no queries",
+          sharedBudget.used == 32 && afterExhaustion.allSatisfy { $0.source != .fuzzy })
+
+    let repeatedCode = "962894432682934743663244326"
+    for limit in [0, 1, 32] {
+        let cachedLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .all)
+        let cachedBudget = NineKeyFuzzyQueryBudget(limit: limit, cacheCodeHits: true, trackQueryCounts: true)
+        let cachedSentences = SentenceDecoder(lexicon: cachedLexicon)
+            .decodeNineKey(repeatedCode, before: nil, limit: 8, fuzzyBudget: cachedBudget)
+        let uncachedLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .all)
+        let uncachedBudget = NineKeyFuzzyQueryBudget(limit: limit, cacheCodeHits: false, trackQueryCounts: true)
+        let uncachedSentences = SentenceDecoder(lexicon: uncachedLexicon)
+            .decodeNineKey(repeatedCode, before: nil, limit: 8, fuzzyBudget: uncachedBudget)
+        check("request code-hit cache preserves sentence and budget at limit \(limit)",
+              signature(cachedSentences) == signature(uncachedSentences) &&
+              cachedBudget.used == uncachedBudget.used)
+        if limit == 32 {
+            check("request code-hit cache reduces physical index queries at limit 32",
+                  cachedBudget.dictionaryQueryCount < uncachedBudget.dictionaryQueryCount &&
+                  cachedBudget.codeHitCacheHitCount > 0 &&
+                  cachedBudget.dictionaryQueryCount + cachedBudget.codeHitCacheHitCount == cachedBudget.used,
+                  (cachedBudget.dictionaryQueryCount, cachedBudget.codeHitCacheHitCount,
+                   uncachedBudget.dictionaryQueryCount, cachedBudget.used))
+        }
+    }
+
+    let cachedMatchLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .all)
+    let cachedMatchBudget = NineKeyFuzzyQueryBudget(limit: 32, cacheCodeHits: true, trackQueryCounts: true)
+    let cachedMatches = cachedMatchLexicon.nineKeySentenceMatches(
+        repeatedCode, limit: 16, budget: cachedMatchBudget)
+    let uncachedMatchLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .all)
+    let uncachedMatchBudget = NineKeyFuzzyQueryBudget(limit: 32, cacheCodeHits: false, trackQueryCounts: true)
+    let uncachedMatches = uncachedMatchLexicon.nineKeySentenceMatches(
+        repeatedCode, limit: 16, budget: uncachedMatchBudget)
+    check("request code-hit cache preserves all structured hit metadata",
+          matchSignature(cachedMatches) == matchSignature(uncachedMatches) &&
+          cachedMatchBudget.used == uncachedMatchBudget.used &&
+          cachedMatchBudget.dictionaryQueryCount < uncachedMatchBudget.dictionaryQueryCount &&
+          cachedMatchBudget.dictionaryQueryCount + cachedMatchBudget.codeHitCacheHitCount == cachedMatchBudget.used,
+          (cachedMatches.count, cachedMatchBudget.used, cachedMatchBudget.dictionaryQueryCount,
+           cachedMatchBudget.codeHitCacheHitCount, uncachedMatchBudget.dictionaryQueryCount))
+
+    let scopedLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .all)
+    let requestOne = NineKeyFuzzyQueryBudget(limit: 32, trackQueryCounts: true)
+    let requestOneMatches = scopedLexicon.nineKeySentenceMatches(
+        NineKey.code("zengfu"), limit: 16, budget: requestOne)
+    let requestTwo = NineKeyFuzzyQueryBudget(limit: 32, trackQueryCounts: true)
+    let requestTwoMatches = scopedLexicon.nineKeySentenceMatches(
+        NineKey.code("zengfu"), limit: 16, budget: requestTwo)
+    check("code-hit cache is isolated by request budget",
+          matchSignature(requestOneMatches) == matchSignature(requestTwoMatches) &&
+          requestOne.dictionaryQueryCount > 0 && requestTwo.dictionaryQueryCount > 0 &&
+          requestTwo.codeHitCacheHitCount > 0)
+
+    let versionedLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .zZh)
+    let versionedBudget = NineKeyFuzzyQueryBudget(limit: 32, trackQueryCounts: true)
+    _ = versionedLexicon.nineKeySentenceMatches(NineKey.code("zi"), limit: 16, budget: versionedBudget)
+    let queriesBeforeLearning = versionedBudget.dictionaryQueryCount
+    versionedLexicon.learn("只", ["zhi"], uses: 9)
+    let afterLearning = versionedLexicon.nineKeySentenceMatches(
+        NineKey.code("zi"), limit: 16, budget: versionedBudget)
+    let learnedAfterCache = afterLearning.first { $0.match.word.text == "只" && $0.source == .fuzzy }
+    check("code-hit cache does not reuse rows across learning versions",
+          versionedBudget.dictionaryQueryCount > queriesBeforeLearning &&
+          learnedAfterCache?.match.uses == 9 && (learnedAfterCache?.match.learned ?? 0) > 0)
+
+    let exactOnlyBudget = NineKeyFuzzyQueryBudget(limit: 32, trackQueryCounts: true)
+    _ = SentenceDecoder(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: []))
+        .decodeNineKey(repeatedCode, before: nil, limit: 8, fuzzyBudget: exactOnlyBudget)
+    check("rules-off sentence decoding performs no fuzzy index probes",
+          exactOnlyBudget.used == 0 && exactOnlyBudget.dictionaryQueryCount == 0 &&
+          exactOnlyBudget.codeHitCacheHitCount == 0)
+
+    let learnedLexicon = PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .zZh)
+    learnedLexicon.learn("只", ["zhi"], uses: 5)
+    let learned = learnedLexicon.nineKeySentenceMatches(NineKey.code("zi"), limit: 16,
+                                                         budget: NineKeyFuzzyQueryBudget(limit: 32))
+        .first { $0.match.word.text == "只" && $0.source == .fuzzy }
+    check("sentence fuzzy match carries updated learning score and uses", learned?.match.uses == 5 &&
+          (learned?.match.learned ?? 0) > 0 && learned?.match.score != nil, learned?.match as Any)
+
+    let engine = PinyinEngine(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .zZh))
+    let locked = engine.nineKeyCandidates("zi'")
+    let separated = engine.nineKeyCandidates("94'2")
+    check("locked reading and separator remain word-path only", locked.allSatisfy { $0.parts == nil } &&
+          separated.allSatisfy { $0.parts == nil })
+    let singleDigit = PinyinEngine(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .all))
+        .nineKeyCandidates("2")
+    check("single-digit Release crash sample completes", !singleDigit.isEmpty && singleDigit.allSatisfy { $0.consumed <= 1 },
+          singleDigit.prefix(4).map { ($0.text, $0.consumed, $0.syllables) })
+    check("delete then retype returns to the same deterministic sentence", {
+        let input = NineKey.code("zi")
+        let deleted = NineKey.backspace(input + "4")
+        let first = SentenceDecoder(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .zZh))
+            .decodeNineKey(input, before: nil, limit: 8, fuzzyBudget: NineKeyFuzzyQueryBudget(limit: 32))
+        let second = SentenceDecoder(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .zZh))
+            .decodeNineKey(deleted, before: nil, limit: 8, fuzzyBudget: NineKeyFuzzyQueryBudget(limit: 32))
+        return deleted == input && signature(first) == signature(second)
+    }())
+
+    let exactReadingDecoder = SentenceDecoder(lexicon: PinyinLexicon(dictionary: dictionary, model: model, fuzzy: .zZh))
+    let fuzzyWorld = exactReadingDecoder.decodeNineKey(NineKey.code("zengfu"), before: nil, limit: 8,
+                                                        fuzzyBudget: NineKeyFuzzyQueryBudget(limit: 32))
+        .first { $0.text == "政府" }
+    let exactWorld = exactReadingDecoder.decodeNineKey(NineKey.code("zhengfu"), before: nil, limit: 8,
+                                                        fuzzyBudget: NineKeyFuzzyQueryBudget(limit: 0))
+        .first { $0.text == "政府" }
+    check("fuzzy penalty is applied once", fuzzyWorld != nil && exactWorld != nil &&
+          abs((fuzzyWorld!.cost - exactWorld!.cost) - 4.5) < 0.0001,
+          (fuzzyWorld?.cost, exactWorld?.cost))
 }
 
 func sessionChecks(_ args: [String]) {
@@ -434,6 +828,245 @@ func sessionChecks(_ args: [String]) {
     check("backspace deletes in the field", { field.text = "你好"; session.backspace(); return field.text == "你" }(), field.text)
 }
 
+func englishSmartChecks(_ args: [String]) {
+    guard args.count > 2, let dictionary = MappedDictionary(path: args[1]),
+          let model = LanguageModel(path: args[2]) else {
+        print("English smart candidate checks skipped: pass dict.bin and lm.bin")
+        return
+    }
+    let resourcePath = "Sources/PinyinCore/Resources/english.txt"
+    let text = try! String(contentsOfFile: resourcePath, encoding: .utf8)
+    let forms = text.split(whereSeparator: \.isNewline).map(String.init)
+    var byKey: [String: String] = [:]
+    for form in forms where byKey[form.lowercased()] == nil { byKey[form.lowercased()] = form }
+    let lexicon = PinyinLexicon(dictionary: dictionary, model: model)
+    let engine = PinyinEngine(lexicon: lexicon)
+
+    func isWholePinyin(_ input: String) -> Bool {
+        let letters = Array(input.utf8)
+        var reachable = [Bool](repeating: false, count: letters.count + 1)
+        reachable[0] = true
+        for start in letters.indices where reachable[start] {
+            let last = min(start + 6, letters.count)
+            if start < last {
+                for end in (start + 1)...last where lexicon.isSyllable(String(decoding: letters[start..<end], as: UTF8.self)) {
+                    reachable[end] = true
+                }
+            }
+        }
+        return reachable[letters.count]
+    }
+    func exactSpelling(_ candidate: PinyinEngine.Candidate, _ input: String) -> Bool {
+        candidate.id != PinyinEngine.englishId && candidate.consumed >= input.utf8.count &&
+            candidate.spelling?.filter { $0 != " " && $0 != "'" } == input
+    }
+    func makeSession(_ input: String, english: EnglishWords?, background: Bool = false) -> (KeyboardSession, FakeField) {
+        let field = FakeField()
+        let learner = PinyinLearner(data: PinyinUserData(), lexicon: lexicon)
+        let session = KeyboardSession(lexicon: lexicon, learner: learner, english: english,
+                                      target: field, decodesInBackground: background)
+        input.forEach { session.type($0) }
+        return (session, field)
+    }
+
+    let examples = [("macos", "macOS"), ("iphone", "iPhone"), ("ios", "iOS"),
+                    ("github", "GitHub"), ("chatgpt", "ChatGPT"), ("openai", "OpenAI"), ("youtube", "YouTube")]
+    var exampleOK = true
+    var exampleDetails: [String] = []
+    for (input, expected) in examples {
+        let (session, _) = makeSession(input, english: EnglishWords(words: text))
+        let rank = session.candidates.firstIndex { $0.text == expected && $0.id == PinyinEngine.englishId }.map { $0 + 1 }
+        let raw = session.candidates.contains { $0.text == input && $0.id == PinyinEngine.englishId }
+        exampleDetails.append("\(input)=\(rank.map(String.init) ?? "missing")")
+        exampleOK = exampleOK && byKey[input] == expected && rank == 1 && raw && session.composing == input
+    }
+    check("requested English spellings are canonical Top-1 and raw input remains selectable", exampleOK,
+          (exampleDetails, examples.compactMap { byKey[$0.0] }))
+
+    var pinyinProtected = true
+    var protectedDetails: [String] = []
+    for input in ["shi", "an", "ai", "nihao"] {
+        let (session, _) = makeSession(input, english: EnglishWords(words: text))
+        let first = session.candidates.first
+        protectedDetails.append("\(input):\(first?.text ?? "empty")")
+        pinyinProtected = pinyinProtected && first != nil && first?.id != PinyinEngine.englishId
+    }
+    check("obvious Pinyin inputs keep Chinese first", pinyinProtected, protectedDetails)
+
+    var seenStandard = Set<String>()
+    let standardInputs = forms.map { $0.lowercased() }.filter { input in
+        input.utf8.count >= 3 && !isWholePinyin(input) && seenStandard.insert(input).inserted
+    }.prefix(100)
+    var standardCount = 0
+    var standardFailures: [String] = []
+    for input in standardInputs {
+        let baseline = engine.candidates(input)
+        let (session, _) = makeSession(input, english: EnglishWords(words: text))
+        let chinese = session.candidates.filter { $0.id != PinyinEngine.englishId }
+        standardCount += 1
+        if session.candidates.first?.id != PinyinEngine.englishId ||
+            session.candidates.first?.text != byKey[input] || chinese != baseline {
+            if standardFailures.count < 5 { standardFailures.append(input) }
+        }
+    }
+    check("100 unambiguous dictionary forms promote English and preserve Chinese order",
+          standardCount == 100 && standardFailures.isEmpty, (standardCount, standardFailures))
+
+    var seenAmbiguous = Set<String>()
+    var ambiguousCount = 0
+    var ambiguousFailures: [String] = []
+    for form in forms {
+        let input = form.lowercased()
+        guard input.utf8.count >= 3, seenAmbiguous.insert(input).inserted,
+              isWholePinyin(input) else { continue }
+        let baseline = engine.candidates(input)
+        guard baseline.contains(where: { exactSpelling($0, input) }) else { continue }
+        let english = EnglishWords(words: text)
+        english.picked(form)
+        english.picked(form)
+        let (session, _) = makeSession(input, english: english)
+        let chinese = session.candidates.filter { $0.id != PinyinEngine.englishId }
+        ambiguousCount += 1
+        if session.candidates.first?.id == PinyinEngine.englishId ||
+            session.candidates.first != baseline.first || chinese != baseline ||
+            !session.candidates.contains(where: { $0.text == form && $0.id == PinyinEngine.englishId }) {
+            if ambiguousFailures.count < 5 { ambiguousFailures.append(input) }
+        }
+        if ambiguousCount == 100 { break }
+    }
+    check("100 complete-Pinyin English ambiguities keep Chinese Top-1 after two English picks",
+          ambiguousCount == 100 && ambiguousFailures.isEmpty, (ambiguousCount, ambiguousFailures))
+
+    let learnablePinyin = forms.map { $0.lowercased() }.first { input in
+        input.utf8.count >= 4 && isWholePinyin(input) && !engine.candidates(input).contains { exactSpelling($0, input) }
+    }
+    var learnedPromotion = false
+    if let input = learnablePinyin, let canonical = byKey[input] {
+        let english = EnglishWords(words: text)
+        var selectedTwice = true
+        for _ in 0..<2 {
+            let (session, field) = makeSession(input, english: english)
+            if let index = session.items.firstIndex(of: canonical) {
+                session.tapItem(index)
+                selectedTwice = selectedTwice && field.text == canonical && !session.isComposing
+            } else { selectedTwice = false }
+        }
+        let (after, _) = makeSession(input, english: english)
+        learnedPromotion = selectedTwice && after.candidates.first?.id == PinyinEngine.englishId &&
+            after.candidates.first?.text == canonical
+    }
+    check("two explicit English selections still promote a non-exact Pinyin collision",
+          learnablePinyin != nil && learnedPromotion, learnablePinyin as Any)
+
+    let caseForms = forms.filter { $0 != $0.lowercased() && byKey[$0.lowercased()] == $0 }.prefix(25)
+    var caseCount = 0
+    var caseFailures: [String] = []
+    for canonical in caseForms {
+        let input = canonical.lowercased()
+        let (session, _) = makeSession(input, english: EnglishWords(words: text))
+        let canonicalRow = session.items.firstIndex(of: canonical)
+        let rawRow = session.items.firstIndex(of: input)
+        caseCount += 1
+        if session.composing != input || canonicalRow == nil || rawRow == nil {
+            if caseFailures.count < 5 { caseFailures.append(input) }
+        }
+    }
+    check("25 canonical-case words retain composition and expose raw spelling", caseCount == 25 && caseFailures.isEmpty,
+          (caseCount, caseFailures))
+
+    let uppercaseForms = Array(caseForms.prefix(25))
+    var uppercaseCount = 0
+    var uppercaseFailures: [String] = []
+    for canonical in uppercaseForms {
+        let field = FakeField()
+        let session = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                      english: EnglishWords(words: text), target: field)
+        canonical.uppercased().forEach { session.type($0) }
+        uppercaseCount += 1
+        if field.text != canonical.uppercased() || session.isComposing { if uppercaseFailures.count < 5 { uppercaseFailures.append(canonical) } }
+    }
+    check("25 shifted/canonical inputs preserve exact existing direct-commit behavior",
+          uppercaseCount == 25 && uppercaseFailures.isEmpty, (uppercaseCount, uppercaseFailures))
+
+    let known = Set(byKey.keys)
+    var unknowns: [String] = []
+    var suffix = 0
+    func alphabeticSuffix(_ value: Int) -> String {
+        var value = value
+        var result = ""
+        repeat {
+            result = String(UnicodeScalar(97 + value % 26)!) + result
+            value /= 26
+        } while value > 0
+        return result
+    }
+    while unknowns.count < 25 {
+        let candidate = "zzqv" + alphabeticSuffix(suffix)
+        suffix += 1
+        if !known.contains(candidate) { unknowns.append(candidate) }
+    }
+    var unknownFailures: [String] = []
+    for input in unknowns {
+        let (session, field) = makeSession(input, english: EnglishWords(words: text))
+        let unchangedBeforeCommit = session.composing == input && !session.candidates.contains { $0.id == PinyinEngine.englishId }
+        let returned = session.returnKey()
+        if !unchangedBeforeCommit || !returned || field.text != input { unknownFailures.append(input) }
+    }
+    check("25 unknown strings retain and return original text", unknownFailures.isEmpty, unknownFailures.prefix(5))
+
+    let boundaryForms = Array(standardInputs.prefix(20))
+    var tapCount = 0, rawPickCount = 0, spaceCount = 0, returnCount = 0, asyncCount = 0
+    var boundaryFailures: [String] = []
+    for input in boundaryForms {
+        let canonical = byKey[input]!
+        let (tapSession, tapField) = makeSession(input, english: EnglishWords(words: text))
+        if let index = tapSession.items.firstIndex(of: canonical) { tapSession.tapItem(index) }
+        tapCount += 1
+        if tapField.text != canonical || tapSession.isComposing { boundaryFailures.append("tap:" + input) }
+
+        let (rawSession, rawField) = makeSession(input, english: EnglishWords(words: text))
+        if let index = rawSession.items.firstIndex(of: input) { rawSession.tapItem(index) }
+        rawPickCount += 1
+        if rawField.text != input || rawSession.isComposing { boundaryFailures.append("raw:" + input) }
+
+        let (spaceSession, spaceField) = makeSession(input, english: EnglishWords(words: text))
+        spaceSession.space()
+        spaceCount += 1
+        if spaceField.text != canonical || spaceSession.isComposing { boundaryFailures.append("space:" + input) }
+
+        let (returnSession, returnField) = makeSession(input, english: EnglishWords(words: text))
+        _ = returnSession.returnKey()
+        returnCount += 1
+        if returnField.text != input || returnSession.isComposing { boundaryFailures.append("return:" + input) }
+
+        let (asyncSession, _) = makeSession(input, english: EnglishWords(words: text), background: true)
+        asyncSession.backspace()
+        if let last = input.last { asyncSession.type(last) }
+        asyncSession.settle()
+        asyncCount += 1
+        if asyncSession.composing != input || asyncSession.candidates.first?.text != canonical ||
+            asyncSession.candidates.first?.id != PinyinEngine.englishId { boundaryFailures.append("async-delete:" + input) }
+    }
+    let boundaryTotal = tapCount + rawPickCount + spaceCount + returnCount + asyncCount
+    check("100 submit/delete/async boundary scenarios preserve explicit selection semantics",
+          boundaryTotal == 100 && tapCount == 20 && rawPickCount == 20 && spaceCount == 20 &&
+          returnCount == 20 && asyncCount == 20 && boundaryFailures.isEmpty,
+          (boundaryTotal, tapCount, rawPickCount, spaceCount, returnCount, asyncCount, boundaryFailures.prefix(8)))
+
+    let nineKey = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                 english: EnglishWords(words: text), target: FakeField())
+    nineKey.nineKey = true
+    for digit in NineKey.code("iphone") { nineKey.typeDigit(digit) }
+    nineKey.settle()
+    check("nine-key candidate route does not receive English candidates",
+          nineKey.candidates.allSatisfy { $0.id != PinyinEngine.englishId })
+
+    let disabledInput = "iphone"
+    let base = engine.candidates(disabledInput)
+    let (disabled, _) = makeSession(disabledInput, english: nil)
+    check("English-disabled full-key output equals the decoder baseline", disabled.candidates == base)
+}
+
 
 /// A deterministic substitute for the optional whole-sentence model.
 final class FixedScorer: SentenceScorer {
@@ -444,6 +1077,57 @@ final class FixedScorer: SentenceScorer {
         inputs.append(texts)
         return scores
     }
+}
+
+final class ReverseSentenceScorer: SentenceScorer, @unchecked Sendable {
+    func score(_ texts: [String]) -> [Float]? { texts.indices.map { Float($0) * 1_000 } }
+}
+
+@MainActor func englishRerankChecks(_ args: [String]) async {
+    guard args.count > 2, let dictionary = MappedDictionary(path: args[1]),
+          let model = LanguageModel(path: args[2]) else { return }
+    let lexicon = PinyinLexicon(dictionary: dictionary, model: model)
+    let words = try! String(contentsOfFile: "Sources/PinyinCore/Resources/english.txt", encoding: .utf8)
+    func run(_ input: String, expectsEnglishTop: Bool) async -> (Bool, [String], [String]) {
+        let scorer = GatedScorer(promoteLast: true)
+        let coordinator = ModelExecutionCoordinator(load: { _, _ in scorer })
+        let binding = coordinator.bind()
+        coordinator.setModelDemand(.enabled(modelPath: "test", vocabPath: "test"), binding: binding)
+        let ready = await eventually { coordinator.isReady(binding) }
+        guard ready else { coordinator.unbind(binding); return (false, [], []) }
+        let field = FakeField()
+        let session = KeyboardSession(lexicon: lexicon,
+                                      learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                      english: EnglishWords(words: words), target: field, decodesInBackground: true)
+        session.bindModel(coordinator, binding: binding)
+        input.forEach { session.type($0) }
+        let baseReady = await eventually { scorer.activeCalls == 1 }
+        let base = session.candidates
+        scorer.release.signal()
+        let inferred = await eventually { coordinator.performance.counter(.completedInference) > 0 }
+        let applied = await eventually { coordinator.workerIdle && session.candidates != base }
+        let final = session.candidates
+        let chineseTop = final.first?.id != PinyinEngine.englishId
+        let englishTop = final.first?.id == PinyinEngine.englishId
+        let basePriority = expectsEnglishTop ? base.first?.id == PinyinEngine.englishId : base.first?.id != PinyinEngine.englishId
+        let choicesRetained = [base, final].allSatisfy { candidates in
+            candidates.contains(where: { $0.text == input && $0.id == PinyinEngine.englishId }) &&
+                candidates.contains(where: { $0.text == byCanonical(input, words: words) && $0.id == PinyinEngine.englishId })
+        }
+        let valid = baseReady && inferred && applied && basePriority && choicesRetained &&
+            (expectsEnglishTop ? englishTop : chineseTop)
+        session.detach()
+        coordinator.unbind(binding)
+        return (valid, base.prefix(4).map(\.text), final.prefix(4).map(\.text))
+    }
+    func byCanonical(_ input: String, words: String) -> String {
+        words.split(whereSeparator: \.isNewline).map(String.init).first { $0.lowercased() == input } ?? input
+    }
+    let (brandOK, brandBase, brandFinal) = await run("macos", expectsEnglishTop: true)
+    let (pinyinOK, pinyinBase, pinyinFinal) = await run("china", expectsEnglishTop: false)
+    check("AI rerank preserves trusted English Top-1", brandOK, (brandBase, brandFinal))
+    check("AI rerank preserves Chinese priority for ambiguous Pinyin and both English choices",
+          pinyinOK, (pinyinBase, pinyinFinal))
 }
 
 func candidateRecord(_ c: PinyinEngine.Candidate) -> [String: Any] {
@@ -967,10 +1651,56 @@ func stage2MetricChecks() {
     check("timing capacity and nearest-rank percentiles", series.count == 1000 && series.retained == 256 &&
           series.p50 == 872 && series.p95 == 988 && series.p99 == 998 && series.maximum == 1000)
     check("invalid timings are excluded", timings.summaries()[.baseCompute] == nil)
+    let emptyPhaseReport = timings.report()
+    check("unexecuted decode phases are explicit without fake samples",
+          emptyPhaseReport.contains("decode.fullSentenceDecode count=0 status=not_executed") &&
+          !emptyPhaseReport.contains("decode.fullSentenceDecode count=0 retained="))
+    timings.recordDecodePhase(.fullWordCandidates, from: 0, to: 1_000_000)
+    let phase = timings.decodePhaseSummaries()[.fullWordCandidates]
+    check("decode phase timing exposes count, percentiles and maximum",
+          phase?.count == 1 && phase?.retained == 1 && phase?.p50 == 1 && phase?.p95 == 1 &&
+          phase?.p99 == 1 && phase?.maximum == 1)
     let start = RerankPerformance.now()
     for _ in 0..<10000 { timings.add(.baseCompute, milliseconds: 1) }
     let elapsed = Double(RerankPerformance.now() - start) / 1_000_000
     print("METRIC OVERHEAD 10000 appends ms=\(elapsed), latest256; sample rate=100%")
+    let phaseTimings = RerankPerformance()
+    let phaseStart = RerankPerformance.now()
+    for _ in 0..<10000 { phaseTimings.recordDecodePhase(.fullWordCandidates, from: 10, to: 11) }
+    let phaseElapsed = Double(RerankPerformance.now() - phaseStart) / 1_000_000
+    print("DECODE PHASE METRIC OVERHEAD 10000 appends ms=\(phaseElapsed), latest256; sample rate=100%")
+}
+
+func decodePhaseChecks(_ args: [String]) {
+    guard args.count > 2, let dictionary = MappedDictionary(path: args[1]),
+          let model = LanguageModel(path: args[2]) else {
+        print("decode phase candidate checks skipped: pass dict.bin and lm.bin")
+        return
+    }
+    let engine = PinyinEngine(lexicon: PinyinLexicon(dictionary: dictionary, model: model))
+    let fullTiming = RerankPerformance()
+    let fullBaseline = engine.candidates("nihao")
+    let fullMeasured = engine.candidates("nihao", phasePerformance: fullTiming)
+    let fullPhases = fullTiming.decodePhaseSummaries()
+    check("phase timing leaves full-key candidates and order unchanged", fullMeasured == fullBaseline)
+    check("full-key prepare records each executed phase once",
+          [RerankPerformance.DecodePhase.fullWordCandidates, .fullSentenceDecode, .fullIsWholePinyin,
+           .fullInitialCandidates, .fullOtherSplitCandidates, .fullAssemble]
+            .allSatisfy { fullPhases[$0]?.count == 1 } &&
+          fullPhases.keys.allSatisfy { $0.rawValue.hasPrefix("full") })
+
+    let nineTiming = RerankPerformance()
+    let nineBaseline = engine.nineKeyCandidates("64426")
+    let nineMeasured = engine.nineKeyCandidates("64426", phasePerformance: nineTiming)
+    let ninePhases = nineTiming.decodePhaseSummaries()
+    check("phase timing leaves nine-key candidates and order unchanged", nineMeasured == nineBaseline)
+    check("nine-key route records only its executed stages",
+          [RerankPerformance.DecodePhase.nineKeyParse, .nineKeyWordCandidates,
+           .nineKeySentenceDecode, .nineKeyAssemble].allSatisfy { ninePhases[$0]?.count == 1 } &&
+          ninePhases.keys.allSatisfy { $0.rawValue.hasPrefix("nineKey") } &&
+          nineTiming.report().contains("decode.fullWordCandidates count=0 status=not_executed"))
+    let report = fullTiming.report() + nineTiming.report()
+    check("phase report contains no typed or candidate text", !report.contains("nihao") && !report.contains("你好"))
 }
 
 /// The first computation cooperates, but remains inside score until the test releases its gate.
@@ -1226,6 +1956,11 @@ func realCancellationChecks() {
           session.performance.summaries()[.baseDelivery] == nil)
     session.space()
     check("synchronous settle still commits its valid candidates", field.text == "你")
+    let settleCounts = session.performance.settleSourceCounts()
+    check("settle source and stale base decode diagnostics are counted",
+          (settleCounts[.external] ?? 0) >= 2 && (settleCounts[.space] ?? 0) == 1 &&
+          session.performance.counter(.staleBaseDecode) >= 1,
+          "sources=\(settleCounts) stale=\(session.performance.counter(.staleBaseDecode))")
     let (synchronous, retainedTarget) = make(false)
     synchronous.onChange = {}
     synchronous.type("n")
@@ -1318,27 +2053,38 @@ func realCancellationChecks() {
 }
 
 let arguments = CommandLine.arguments
-shiftStateChecks()
-touchLearningChecks()
-await aiChecks()
-learningChecks(arguments)
-sessionChecks(arguments)
-fuzzyChecks(arguments)
-candidateGoldens(arguments)
-rankNumericBoundaryChecks()
-candidateIdentityChecks()
-await coordinatorChecks()
-await sessionIsolationChecks(arguments)
-await candidateInteractionChecks(arguments)
-await lateLoadChecks()
-await completedResultRevocationChecks(arguments)
-await reattachChecks(arguments)
-await learningTransferChecks(arguments)
-stage2MetricChecks()
-await cooperativeCoordinatorChecks(arguments)
-realCancellationChecks()
-await stage2RuntimeSamples(arguments)
-await finalBaseMetricChecks(arguments)
-await finalAIMetricChecks()
+if ProcessInfo.processInfo.environment["ZN_FUZZY_ONLY"] == "1" {
+    fuzzyChecks(arguments)
+    nineKeyFuzzyChecks(arguments)
+    nineKeySentenceFuzzyChecks(arguments)
+} else {
+    shiftStateChecks()
+    touchLearningChecks()
+    await aiChecks()
+    learningChecks(arguments)
+    sessionChecks(arguments)
+    englishSmartChecks(arguments)
+    await englishRerankChecks(arguments)
+    fuzzyChecks(arguments)
+    nineKeyFuzzyChecks(arguments)
+    nineKeySentenceFuzzyChecks(arguments)
+    candidateGoldens(arguments)
+    rankNumericBoundaryChecks()
+    candidateIdentityChecks()
+    await coordinatorChecks()
+    await sessionIsolationChecks(arguments)
+    await candidateInteractionChecks(arguments)
+    await lateLoadChecks()
+    await completedResultRevocationChecks(arguments)
+    await reattachChecks(arguments)
+    await learningTransferChecks(arguments)
+    stage2MetricChecks()
+    decodePhaseChecks(arguments)
+    await cooperativeCoordinatorChecks(arguments)
+    realCancellationChecks()
+    await stage2RuntimeSamples(arguments)
+    await finalBaseMetricChecks(arguments)
+    await finalAIMetricChecks()
+}
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

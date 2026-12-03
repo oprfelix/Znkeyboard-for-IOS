@@ -138,7 +138,7 @@ public final class KeyboardSession {
     }
     /// How long the engine took per reading, for the app's 性能诊断 page.
     private let decodeTimes = DecodeTimes()
-    public let performance = RerankPerformance()
+    public let performance: RerankPerformance
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
     /// Optional text-free timeline callback, configured only when internal diagnostics are enabled.
     public var onDiagnosticTimeline: ((String, TimeInterval) -> Void)?
@@ -165,24 +165,38 @@ public final class KeyboardSession {
     private final class DecodingState: @unchecked Sendable {
         let engine: PinyinEngine
         let lexicon: PinyinLexicon
+        let performance: RerankPerformance
         var decoded: (id: Int, reading: Reading)?
 
-        init(_ lexicon: PinyinLexicon) {
+        init(_ lexicon: PinyinLexicon, performance: RerankPerformance) {
             self.lexicon = lexicon
+            self.performance = performance
             engine = PinyinEngine(lexicon: lexicon)
         }
 
         func read(_ job: Job, allowsRerank: Bool = false) -> Reading {
             let before = job.before.map { SentenceDecoder.Context(text: $0.text, id: $0.id) }
+#if DEBUG || ZN_INTERNAL_PERFORMANCE
+            let phasePerformance = SharedSettings.stage3DiagnosticsEnabled ? performance : nil
+#else
+            let phasePerformance: RerankPerformance? = nil
+#endif
             guard job.nineKey else {
-                let prepared = engine.prepareCandidates(job.text, before: before, taps: job.taps, allowsRerank: allowsRerank)
+                let prepared = engine.prepareCandidates(job.text, before: before, taps: job.taps,
+                                                        allowsRerank: allowsRerank, phasePerformance: phasePerformance)
                 return Reading(found: prepared.base, rerank: prepared.rerank, whole: prepared.whole)
             }
-            let found = engine.nineKeyCandidates(job.text, before: before)
+            let found = engine.nineKeyCandidates(job.text, before: before, phasePerformance: phasePerformance)
+            let displayStarted = phasePerformance.map { _ in RerankPerformance.now() }
+            let display = NineKey.display(job.text, lexicon, top: found.first)
+            if let phasePerformance, let displayStarted { phasePerformance.recordDecodePhase(.nineKeyDisplay, from: displayStarted) }
+            let spellingsStarted = phasePerformance.map { _ in RerankPerformance.now() }
+            let spellings = Array(NineKey.spellings(job.text, lexicon).prefix(KeyboardSession.maxSpellings))
+            if let phasePerformance, let spellingsStarted { phasePerformance.recordDecodePhase(.nineKeySpellings, from: spellingsStarted) }
             return Reading(
                 found: found,
-                display: NineKey.display(job.text, lexicon, top: found.first),
-                spellings: Array(NineKey.spellings(job.text, lexicon).prefix(KeyboardSession.maxSpellings))
+                display: display,
+                spellings: spellings
             )
         }
 
@@ -200,12 +214,14 @@ public final class KeyboardSession {
     /// candidates follow. The engine, lexicon and learner are then touched by the main thread only
     /// after [settle], so they never run on two threads at a time.
     public init(lexicon: PinyinLexicon, learner: PinyinLearner, english: EnglishWords?, target: TextTarget, decodesInBackground: Bool = false, touchLearner: TypingLearner? = nil) {
+        let performance = RerankPerformance()
+        self.performance = performance
         self.touchLearner = touchLearner
         self.lexicon = lexicon
         self.learner = learner
         self.english = english
         self.target = target
-        decoderState = DecodingState(lexicon)
+        decoderState = DecodingState(lexicon, performance: performance)
         decoding = decodesInBackground ? DispatchQueue(label: "pinyin.decode", qos: .userInteractive) : nil
     }
 
@@ -287,7 +303,7 @@ public final class KeyboardSession {
             return
         }
         if isComposing {
-            settle()
+            settle(source: .characterCommit)
             if let digit = character.wholeNumberValue, digit >= 1, digit <= candidates.count, editCaret == nil {
                 select(digit - 1, byHand: true)
                 return
@@ -311,7 +327,7 @@ public final class KeyboardSession {
 
     /// Drops what is being composed without typing it, as before deleting a whole line.
     public func discardComposition() {
-        settle()
+        settle(source: .commit)
         closeOffer(keep: false)
         guard isComposing else { return }
         learner.onCompositionAbandoned()
@@ -330,7 +346,7 @@ public final class KeyboardSession {
 
     /// Locks spelling [index]; with nothing left to spell, another one can still replace it.
     public func chooseSpelling(_ index: Int) {
-        settle()
+        settle(source: .spelling)
         guard let spelling = spellings[safe: index] else { return }
         let base = spellingBase ?? composing
         let locked = NineKey.lock(base, spelling)
@@ -343,7 +359,7 @@ public final class KeyboardSession {
 
     /// The 选拼音 key: the next spelling.
     public func nextSpelling() {
-        settle()
+        settle(source: .spelling)
         if spellings.isEmpty { return }
         chooseSpelling(((spellingIndex ?? -1) + 1) % spellings.count)
     }
@@ -420,7 +436,7 @@ public final class KeyboardSession {
     }
 
     public func space() {
-        settle()
+        settle(source: .space)
         if offerSelection != nil {
             closeOffer()
             changed()
@@ -459,7 +475,7 @@ public final class KeyboardSession {
         }
         closeOffer()
         guard isComposing else {
-            settle()
+            settle(source: .backspace)
             englishRun = false
             learner.breakChain()
             predictions = []
@@ -484,7 +500,7 @@ public final class KeyboardSession {
 
     /// Return: the typed letters go in as they are; otherwise the host app's newline or send.
     public func returnKey() -> Bool {
-        settle()
+        settle(source: .returnKey)
         if offerSelection != nil {
             closeOffer()
             changed()
@@ -498,7 +514,7 @@ public final class KeyboardSession {
     }
 
     public func toggleLanguage() {
-        settle()
+        settle(source: .language)
         closeOffer()
         commitRaw()
         englishRun = false
@@ -510,7 +526,7 @@ public final class KeyboardSession {
 
     /// The caret moved or the field changed by something other than this keyboard.
     public func fieldChanged() {
-        settle()
+        settle(source: .fieldChange)
         learner.breakChain()
         predictions = []
         englishRun = false
@@ -549,7 +565,7 @@ public final class KeyboardSession {
         guard attached, snapshot.binding == modelBinding, snapshot.job == nextJob else { return }
         if let candidate = snapshot.candidate {
             guard offer == nil, fix == nil, isComposing, presentedJob == snapshot.job else { return }
-            settle()
+            settle(source: .candidate)
             guard attached, snapshot.binding == modelBinding, snapshot.job == nextJob,
                   presentedJob == snapshot.job, offer == nil, fix == nil, isComposing else { return }
             guard let selected = Self.resolveCandidate(candidate, at: snapshot.index,
@@ -574,7 +590,7 @@ public final class KeyboardSession {
 
     /// A tap on the row at [index], whatever it lists now.
     public func tapItem(_ index: Int) {
-        settle()
+        settle(source: .candidate)
         if let offer {
             guard let mark = offer[safe: index] else { return }
             if !offerStays {
@@ -601,7 +617,7 @@ public final class KeyboardSession {
 
     /// A long press forgets what was learned about this candidate; dictionary words stay.
     public func longPressItem(_ index: Int) {
-        settle()
+        settle(source: .longPress)
         guard fix == nil else { return }
         if isComposing, let word = candidates[safe: index], word.id == PinyinEngine.englishId {
             if english?.forget(word.text) == true {
@@ -629,7 +645,7 @@ public final class KeyboardSession {
     }
 
     public func toggleExpanded() {
-        settle(revokingRerank: waiting != nil || offer != nil || fix != nil)
+        settle(source: .expand, revokingRerank: waiting != nil || offer != nil || fix != nil)
         if offerStays {
             closeOffer()
             changed()
@@ -642,7 +658,7 @@ public final class KeyboardSession {
 
     /// The 改词 button, which also reads 取消 and 完成.
     public func tapFix() {
-        settle()
+        settle(source: .fix)
         if editCaret != nil {
             editCaret = nil
         } else if fix == nil {
@@ -657,7 +673,7 @@ public final class KeyboardSession {
     /// Space held over a sentence: its words are listed, the last (where typing is) pointed at.
     /// False when there is no sentence of two or more words to point into.
     public func beginPointing() -> Bool {
-        settle()
+        settle(source: .pointing)
         guard !nineKey, isComposing, fix == nil, editCaret == nil, parts.count >= 2 else { return false }
         fix = Fix(part: -1, options: [])
         pointedPart = parts.count - 1
@@ -682,7 +698,7 @@ public final class KeyboardSession {
     }
 
     public func editPinyin() {
-        settle()
+        settle(source: .edit)
         guard isComposing else { return }
         fix = nil
         expanded = false
@@ -749,7 +765,7 @@ public final class KeyboardSession {
         fixedSentence = nil
         expanded = false
         if composing.isEmpty || text.isEmpty { editCaret = nil }
-        if composing.isEmpty || text.isEmpty { settle() }
+        if composing.isEmpty || text.isEmpty { settle(source: .commit) }
         if composing.isEmpty {
             let before = target?.textBeforeCaret ?? ""
             fieldContext = lexicon.contextBefore(String(before.suffix(Self.contextCharacters)))
@@ -794,7 +810,7 @@ public final class KeyboardSession {
 
     /// A detached value snapshot, taken after basic decoding is settled.
     public func learningSnapshot() -> Data {
-        settle()
+        settle(source: .snapshot)
         return learner.data.encode()
     }
 
@@ -912,13 +928,19 @@ public final class KeyboardSession {
 
     /// Per-reading engine times since the last call: (readings, total ms, slowest ms).
     public func takeDecodeTimes() -> (count: Int, millis: Double, max: Double) { decodeTimes.take() }
+    /// Thread-safe cache counts; the cache storage itself remains decoder-owner confined.
+    public var cacheCounts: PinyinLexicon.CacheCounts { lexicon.cacheCounts }
 
     @MainActor private func finished(_ id: Int, lifetime: UUID, revision: UUID, _ reading: Reading) {
         guard running == id else { return }
         running = nil
         decoderState.decoded = nil
-        guard attached, let job = waiting else { return }
+        guard attached, let job = waiting else {
+            performance.increment(.staleBaseDecode)
+            return
+        }
         guard lifetime == lifecycle else {
+            performance.increment(.staleBaseDecode)
             start(job)
             return
         }
@@ -928,6 +950,7 @@ public final class KeyboardSession {
             applyBase(reading, job: job)
             if let input = reading.rerank { rankLater(job, revision: revision, input: input) }
         } else {
+            performance.increment(.staleBaseDecode)
             start(job)
         }
     }
@@ -971,11 +994,12 @@ public final class KeyboardSession {
 
     /// Waits for the engine and brings the candidates up to the letters typed, so what follows
     /// sees the right ones and has the engine, lexicon and learner to itself.
-    public func settle() { settle(revokingRerank: true) }
+    public func settle() { settle(source: .external) }
 
-    private func settle(revokingRerank: Bool) {
+    private func settle(source: RerankPerformance.SettleSource, revokingRerank: Bool = true) {
         let began = RerankPerformance.now()
         defer { performance.record(.settle, from: began) }
+        performance.recordSettle(source: source)
         if revokingRerank { invalidateRerank() }
         // A commit is waiting: the model's reordering isn't worth the wait.
         scoreGate.set(settling: true)
@@ -988,11 +1012,15 @@ public final class KeyboardSession {
         running = nil
         let done = decoderState.decoded
         decoderState.decoded = nil
-        guard let job = waiting else { return }
+        guard let job = waiting else {
+            if done != nil { performance.increment(.staleBaseDecode) }
+            return
+        }
         waiting = nil
         if let done, done.id == job.id {
             show(done.reading, jobID: job.id)
         } else {
+            if done != nil { performance.increment(.staleBaseDecode) }
             let computeStarted = RerankPerformance.now()
             let reading = decoderState.read(job)
             performance.record(.settleCompute, from: computeStarted)
@@ -1009,7 +1037,7 @@ public final class KeyboardSession {
     }
 
     private func select(_ index: Int, byHand: Bool) {
-        settle()
+        settle(source: .candidate)
         guard let candidate = candidates[safe: index] else { return }
         select(candidate, byHand: byHand)
     }
@@ -1058,7 +1086,7 @@ public final class KeyboardSession {
         var guardCount = composing.count
         while isComposing, guardCount > 0 {
             guardCount -= 1
-            settle()
+            settle(source: .commit)
             if candidates.isEmpty {
                 commitRaw()
                 return
@@ -1068,7 +1096,7 @@ public final class KeyboardSession {
     }
 
     private func commitRaw() {
-        settle()
+        settle(source: .commit)
         guard isComposing else { return }
         target?.commitText((nineKey ? nineKeyDisplay : composing).replacingOccurrences(of: "'", with: ""))
         learner.onCompositionAbandoned()

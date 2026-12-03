@@ -3,11 +3,21 @@ import Foundation
 /// Bounded, text-free software timing. Each series retains the most recent 256 samples.
 /// Percentiles use nearest rank and are computed only by the diagnostics consumer.
 public final class RerankPerformance: @unchecked Sendable {
+    public enum SettleSource: String, CaseIterable, Sendable {
+        case external, characterCommit, commit, space, backspace, returnKey, language
+        case fieldChange, spelling, candidate, longPress, expand, fix, pointing, edit, snapshot
+    }
     public enum Metric: String, CaseIterable, Sendable {
         case baseQueue, baseCompute, baseDelivery, baseApply, inputToBaseApplication, settle
         case settleWait, settleCompute, inputToSettledCandidates, synchronousBaseCompute
         case recoveryToBaseApplication, recoveryToSettledCandidates
         case debounce, modelQueue, inference, completeInference, cancelledInference, modelDelivery, cancellationReturn
+    }
+    public enum DecodePhase: String, CaseIterable, Sendable {
+        case fullWordCandidates, fullSentenceDecode, fullIsWholePinyin
+        case fullInitialCandidates, fullOtherSplitCandidates, fullAssemble
+        case nineKeyParse, nineKeyWordCandidates, nineKeySentenceDecode, nineKeyAssemble
+        case nineKeyDisplay, nineKeySpellings
     }
     public enum Counter: String, CaseIterable, Sendable {
         // Complete, finite, dimension-valid model returns, including returns logically revoked later.
@@ -18,6 +28,8 @@ public final class RerankPerformance: @unchecked Sendable {
         case runningCancelled
         // Computed result rejected or queued delivery withdrawn; nil cancelled returns are excluded.
         case staleDiscarded
+        // A completed base-decode result that could not be presented for its job/lifecycle.
+        case staleBaseDecode
     }
     public struct Summary: Sendable {
         public let count: Int
@@ -42,7 +54,9 @@ public final class RerankPerformance: @unchecked Sendable {
     private let lock = NSLock()
     private let window = UUID()
     private var series: [Metric: Series] = [:]
+    private var decodePhases: [DecodePhase: Series] = [:]
     private var counters: [Counter: Int] = [:]
+    private var settleSources: [SettleSource: Int] = [:]
     public init() {}
     public static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
     public func record(_ metric: Metric, from start: UInt64, to end: UInt64 = RerankPerformance.now()) {
@@ -55,10 +69,30 @@ public final class RerankPerformance: @unchecked Sendable {
         series[metric, default: Series()].add(milliseconds)
         lock.unlock()
     }
+    public func recordDecodePhase(_ phase: DecodePhase, from start: UInt64, to end: UInt64 = RerankPerformance.now()) {
+        guard end >= start else { return }
+        let value = Double(end - start) / 1_000_000
+        guard value.isFinite else { return }
+        lock.lock()
+        decodePhases[phase, default: Series()].add(value)
+        lock.unlock()
+    }
     public func increment(_ counter: Counter) {
         lock.lock()
         counters[counter, default: 0] += 1
         lock.unlock()
+    }
+
+    public func recordSettle(source: SettleSource) {
+        lock.lock()
+        settleSources[source, default: 0] += 1
+        lock.unlock()
+    }
+
+    public func settleSourceCounts() -> [SettleSource: Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return settleSources
     }
     public func counter(_ counter: Counter) -> Int {
         lock.lock()
@@ -69,7 +103,15 @@ public final class RerankPerformance: @unchecked Sendable {
         lock.lock()
         let snapshot = series
         lock.unlock()
-        return snapshot.mapValues { entry in
+        return snapshot.mapValues(Self.summary)
+    }
+    public func decodePhaseSummaries() -> [DecodePhase: Summary] {
+        lock.lock()
+        let snapshot = decodePhases
+        lock.unlock()
+        return snapshot.mapValues(Self.summary)
+    }
+    private static func summary(_ entry: Series) -> Summary {
             let sorted = entry.samples.sorted()
             func percentile(_ p: Double) -> Double? {
                 guard !sorted.isEmpty else { return nil }
@@ -77,7 +119,6 @@ public final class RerankPerformance: @unchecked Sendable {
             }
             return Summary(count: entry.count, retained: sorted.count, p50: percentile(0.5),
                            p95: percentile(0.95), p99: percentile(0.99), maximum: entry.maximum)
-        }
     }
     /// Call from a background diagnostics queue. Contains no request identifiers or input data.
     public func report() -> String {
@@ -87,7 +128,16 @@ public final class RerankPerformance: @unchecked Sendable {
             return "\(key.rawValue) n=\(s.count) retained=\(s.retained) P50=\(s.p50 ?? 0) P95=\(s.p95 ?? 0) P99=\(s.p99 ?? 0) max=\(s.maximum ?? 0) ms"
         }
         let counts = Counter.allCases.map { "\($0.rawValue)=\(counter($0))" }
-        return (["window=\(window) cumulative counts/max; percentiles=latest256; sampling=100%"] + timings + counts).joined(separator: "\n")
+        let sourceCounts = settleSourceCounts()
+        let sources = SettleSource.allCases.map { "settle.\($0.rawValue)=\(sourceCounts[$0, default: 0])" }
+        let phaseSnapshot = decodePhaseSummaries()
+        let phases = DecodePhase.allCases.map { phase -> String in
+            guard let summary = phaseSnapshot[phase] else {
+                return "decode.\(phase.rawValue) count=0 status=not_executed"
+            }
+            return "decode.\(phase.rawValue) count=\(summary.count) retained=\(summary.retained) P50=\(summary.p50 ?? 0) P95=\(summary.p95 ?? 0) P99=\(summary.p99 ?? 0) max=\(summary.maximum ?? 0) ms"
+        }
+        return (["window=\(window) cumulative counts/max; percentiles=latest256; sampling=100%"] + timings + phases + counts + sources).joined(separator: "\n")
     }
 }
 

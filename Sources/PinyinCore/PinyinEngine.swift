@@ -126,31 +126,50 @@ public final class PinyinEngine {
         let cost: Float
     }
 
-    public func candidates(_ input: String, before: SentenceDecoder.Context? = nil, taps: SentenceDecoder.Taps? = nil) -> [Candidate] {
-        let prepared = prepareCandidates(input, before: before, taps: taps, allowsRerank: scorer != nil)
+    public func candidates(_ input: String, before: SentenceDecoder.Context? = nil, taps: SentenceDecoder.Taps? = nil,
+                           phasePerformance: RerankPerformance? = nil) -> [Candidate] {
+        let prepared = prepareCandidates(input, before: before, taps: taps, allowsRerank: scorer != nil,
+                                         phasePerformance: phasePerformance)
         guard let work = prepared.rerank, mayScore(), let scores = scorer?.score(work.hypotheses.map(\.candidate.text)) else {
             return prepared.base
         }
         return Self.rebuildCandidates(work, scores: scores) ?? prepared.base
     }
 
-    func prepareCandidates(_ input: String, before: SentenceDecoder.Context?, taps: SentenceDecoder.Taps?, allowsRerank: Bool) -> PreparedCandidates {
+    func prepareCandidates(_ input: String, before: SentenceDecoder.Context?, taps: SentenceDecoder.Taps?, allowsRerank: Bool,
+                           phasePerformance: RerankPerformance? = nil) -> PreparedCandidates {
+        let wordsStarted = phasePerformance.map { _ in RerankPerformance.now() }
         let words = wordCandidates(input)
+        if let phasePerformance, let wordsStarted { phasePerformance.recordDecodePhase(.fullWordCandidates, from: wordsStarted) }
         let hasModel = lexicon.model != nil
         let rerank = allowsRerank && hasModel
         let limit = hasModel ? (rerank ? C.rerankReadings : C.maxSentences) : 1
         let length = input.utf8.count
-        let hypotheses = decoder.decode(input, before: before, limit: limit, taps: taps).map {
-            Hypothesis(candidate: Self.wholeInput($0, length), cost: $0.cost)
-        }
+        let decodeStarted = phasePerformance.map { _ in RerankPerformance.now() }
+        let sentences = decoder.decode(input, before: before, limit: limit, taps: taps)
+        if let phasePerformance, let decodeStarted { phasePerformance.recordDecodePhase(.fullSentenceDecode, from: decodeStarted) }
+        let hypotheses = sentences.map { Hypothesis(candidate: Self.wholeInput($0, length), cost: $0.cost) }
+        let wholeStarted = phasePerformance.map { _ in RerankPerformance.now() }
         let whole = Self.isWholePinyin(input, lexicon)
+        if let phasePerformance, let wholeStarted { phasePerformance.recordDecodePhase(.fullIsWholePinyin, from: wholeStarted) }
+        let typed = input.replacingOccurrences(of: "'", with: "")
+        let initialsStarted = phasePerformance.map { _ in RerankPerformance.now() }
+        let initials = initialCandidates(input, before: before)
+        if let phasePerformance, let initialsStarted { phasePerformance.recordDecodePhase(.fullInitialCandidates, from: initialsStarted) }
+        let splitsStarted = phasePerformance.map { _ in RerankPerformance.now() }
+        let otherSplits = otherSplitCandidates(input)
+        if let phasePerformance, let splitsStarted { phasePerformance.recordDecodePhase(.fullOtherSplitCandidates, from: splitsStarted) }
         let assembly = Assembly(
-            length: length, typed: input.replacingOccurrences(of: "'", with: ""), words: words,
-            initials: initialCandidates(input, before: before), otherSplits: otherSplitCandidates(input),
+            length: length, typed: typed, words: words,
+            initials: initials, otherSplits: otherSplits,
             whole: whole, hasLanguageModel: hasModel
         )
+        let baseSentences = hypotheses.prefix(C.maxSentences).map(\.candidate)
+        let assembleStarted = phasePerformance.map { _ in RerankPerformance.now() }
+        let base = Self.assemble(baseSentences, using: assembly)
+        if let phasePerformance, let assembleStarted { phasePerformance.recordDecodePhase(.fullAssemble, from: assembleStarted) }
         return PreparedCandidates(
-            base: Self.assemble(hypotheses.prefix(C.maxSentences).map(\.candidate), using: assembly),
+            base: base,
             whole: whole, rerank: rerank && hypotheses.count > 1 ? RerankInput(hypotheses: hypotheses, assembly: assembly) : nil
         )
     }
@@ -189,16 +208,26 @@ public final class PinyinEngine {
 
     /// [composing] read as 9-key: as a whole sentence first, when nothing is locked or separated,
     /// then as words.
-    public func nineKeyCandidates(_ composing: String, before: SentenceDecoder.Context? = nil) -> [Candidate] {
+    public func nineKeyCandidates(_ composing: String, before: SentenceDecoder.Context? = nil,
+                                 phasePerformance: RerankPerformance? = nil) -> [Candidate] {
+        let parseStarted = phasePerformance.map { _ in RerankPerformance.now() }
         let parsed = NineKey.Parsed(composing)
+        if let phasePerformance, let parseStarted { phasePerformance.recordDecodePhase(.nineKeyParse, from: parseStarted) }
+        let wordsStarted = phasePerformance.map { _ in RerankPerformance.now() }
         let words = lexicon.nineKeyMatches(locked: parsed.locked, digits: parsed.digits, boundaries: parsed.boundaries).map { match in
             Candidate(text: match.word.text, consumed: NineKey.consumed(composing, parsed, digits: match.digits), syllables: match.word.syllables, parts: nil, spelling: nil, id: match.word.id)
         }
+        if let phasePerformance, let wordsStarted { phasePerformance.recordDecodePhase(.nineKeyWordCandidates, from: wordsStarted) }
         if !parsed.locked.isEmpty || !parsed.boundaries.isEmpty { return words }
         let limit = lexicon.model == nil ? 1 : C.maxSentences
+        let decodeStarted = phasePerformance.map { _ in RerankPerformance.now() }
         let sentences = decoder.decodeNineKey(parsed.digits, before: before, limit: limit)
+        if let phasePerformance, let decodeStarted { phasePerformance.recordDecodePhase(.nineKeySentenceDecode, from: decodeStarted) }
         if sentences.isEmpty { return words }
-        return Self.withSentences(sentences.map { Self.wholeInput($0, composing.utf8.count) }, words, composing.utf8.count)
+        let assembleStarted = phasePerformance.map { _ in RerankPerformance.now() }
+        let result = Self.withSentences(sentences.map { Self.wholeInput($0, composing.utf8.count) }, words, composing.utf8.count)
+        if let phasePerformance, let assembleStarted { phasePerformance.recordDecodePhase(.nineKeyAssemble, from: assembleStarted) }
+        return result
     }
 
     /// Other words that read like [part] of a sentence, best first, to swap it for.
