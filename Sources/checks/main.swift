@@ -893,6 +893,23 @@ func englishSmartChecks(_ args: [String]) {
     }
     check("obvious Pinyin inputs keep Chinese first", pinyinProtected, protectedDetails)
 
+    // Names, trade and technical terms from tools/english_extra.txt.
+    let terms = ["Anthropic", "Claude", "DeepSeek", "JavaScript", "Kubernetes", "Incoterms", "FOB", "MOQ", "shipped", "quotations"]
+    let missed = terms.filter { makeSession($0.lowercased(), english: EnglishWords(words: text)).0.items.first != $0 }
+    check("names, trade and technical terms come first", missed.isEmpty, missed)
+    var yielding: [String] = []
+    for (input, form) in [("diy", "DIY"), ("sms", "SMS"), ("wms", "WMS"), ("laos", "Laos"), ("llm", "LLM")] {
+        let english = EnglishWords(words: text)
+        let before = makeSession(input, english: english).0
+        english.picked(form)
+        english.picked(form)
+        let after = makeSession(input, english: english).0
+        if before.candidates.first?.id == PinyinEngine.englishId || !before.items.prefix(3).contains(form) || after.items.first != form {
+            yielding.append(input)
+        }
+    }
+    check("everyday short pinyin goes before the same acronym until it is picked", yielding.isEmpty, yielding)
+
     var seenStandard = Set<String>()
     let standardInputs = forms.map { $0.lowercased() }.filter { input in
         input.utf8.count >= 3 && !isWholePinyin(input) && seenStandard.insert(input).inserted

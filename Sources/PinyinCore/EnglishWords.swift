@@ -5,6 +5,11 @@ public final class EnglishWords {
     private static let minLength = 3
     private static let promoteAt = 2
     private static let maxRemembered = 500
+    /// Also how everyday Chinese is typed short: 第一, 什么事, 来了吗, 听不懂, 不一定, 老师, 他把,
+    /// 我们是, 对你说, 告诉他, 他不会.
+    /// The Chinese goes first until the English is picked.
+    private static let yieldsToChinese: Set<String> = ["diy", "sms", "llm", "tbd", "byd", "laos", "tba",
+                                                         "wms", "dns", "gst", "tbh"]
     private let displayed: [String: String]
     private var uses: [String: Int] = [:]
     private var order: [String] = []
@@ -38,8 +43,10 @@ public final class EnglishWords {
             $0.isUppercase && $1.isUppercase
         }
         let trustedSpelling = hasInternalCapital && (!protectsPinyin || hasAcronymRun)
-        let first = trustedSpelling ||
-            (!protectsPinyin && ((uses[key] ?? 0) >= Self.promoteAt || !whole || candidates.isEmpty))
+        let learned = (uses[key] ?? 0) >= Self.promoteAt
+        let yields = Self.yieldsToChinese.contains(key) && !learned && !candidates.isEmpty
+        let first = !yields && (trustedSpelling ||
+            (!protectsPinyin && (learned || !whole || candidates.isEmpty)))
         var englishOptions: [PinyinEngine.Candidate] = []
         func appendEnglish(_ text: String) {
             guard !englishOptions.contains(where: { $0.text == text }) else { return }
