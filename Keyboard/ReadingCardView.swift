@@ -11,7 +11,7 @@ final class ReadingCardView: UIView {
     private let body = UITextView()
     private let action = UIButton(type: .system)
     private let loading = UIActivityIndicatorView(style: .medium)
-    /// For translate: dots run along an arrow while waiting, in place of the spinner.
+    /// For 翻译 and 润色: dots run along an arrow while waiting, in place of the spinner.
     private let flow = FlowArrowView()
     private var bodyHeight: NSLayoutConstraint!
     private static let topInset: CGFloat = 8
@@ -70,11 +70,19 @@ final class ReadingCardView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("no storyboards") }
 
-    func showWorking(title text: String, flows: Bool = false) {
+    /// [flowing]: what the running arrow says to VoiceOver; nil shows the spinner instead.
+    func showWorking(title text: String, flowing: String? = nil) {
         title.text = text
         body.text = ""
         action.isHidden = true
-        if flows { flow.start() } else { loading.startAnimating() }
+        loading.stopAnimating()
+        flow.stop()
+        if let flowing {
+            flow.accessibilityLabel = flowing
+            flow.start()
+        } else {
+            loading.startAnimating()
+        }
         bodyHeight.constant = 24
     }
 
@@ -95,7 +103,7 @@ final class ReadingCardView: UIView {
     @objc private func actionTapped() { onAction?() }
 }
 
-/// Three dots that light up left to right, then an arrowhead: 翻译 on its way. With Reduce
+/// Three dots that light up left to right, then an arrowhead: a result on its way. With Reduce
 /// Motion the arrow just stays lit.
 final class FlowArrowView: UIView {
     private var dots: [UIView] = []
@@ -105,7 +113,6 @@ final class FlowArrowView: UIView {
         super.init(frame: frame)
         isHidden = true
         isAccessibilityElement = true
-        accessibilityLabel = "正在翻译"
         let stack = UIStackView()
         stack.axis = .horizontal
         stack.spacing = 5

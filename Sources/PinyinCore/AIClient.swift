@@ -132,6 +132,11 @@ public final class AIClient {
         return try await request(system: system, text: text, provider: provider)
     }
 
+    /// Puts hurried [text] right in its own language, without translating it.
+    public func polish(_ text: String, with provider: AIProvider) async throws -> String {
+        try await request(system: Prompts.rewrite + PolishPrompt.text, text: text, provider: provider)
+    }
+
     /// Translates [text] faithfully to read it. Chinese goes to English when the language is Chinese.
     public func read(_ text: String, in language: TranslateLanguage, with provider: AIProvider) async throws -> String {
         var target = language

@@ -176,6 +176,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             // The field reports the new text a moment after it goes in.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.rewrite() }
         }
+        bar.onPolish = { [weak self] in self?.polish() }
         bar.onOffer = { [weak self] in self?.readCopied() }
         bar.onDismissOffer = { [weak self] in
             self?.hasNewCopy = false
@@ -810,6 +811,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             selected: session.pointedItem ?? session.offerSelection,
             // Not over a punctuation offer or while picking a word to change.
             translatable: !session.items.isEmpty && session.offerSelection == nil && !session.isChoosingWord,
+            // Right after a word goes in is when a sentence gets put right; what to say next
+            // rarely needs the full list.
+            polishable: !session.isComposing && !expanded && session.offerSelection == nil && !session.isChoosingWord,
             // Only ordinary candidates for the same letters keep the place the user swiped to.
             context: session.isComposing && session.offerSelection == nil && !session.isChoosingWord ? session.composing : nil
         )
@@ -904,7 +908,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             afterConsent = retry
             card.showResult(
                 title: "发送前请确认",
-                body: "翻译会把你选中的文字发给 \(SharedSettings.aiRecipientName)，由它按自己的隐私政策处理。文字不经过 ZnKeyboard 的服务器。同意后，用这个服务时不再询问。",
+                body: "翻译和润色会把你要处理的文字发给 \(SharedSettings.aiRecipientName)，由它按自己的隐私政策处理。文字不经过 ZnKeyboard 的服务器。同意后，用这个服务时不再询问。",
                 actionTitle: "同意"
             )
             showCard()
@@ -1001,37 +1005,55 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
     }
 
-    /// Translates the selection, or else all the text the field shows around the caret.
-    private func rewrite() {
-        guard canUseAI(then: { [weak self] in self?.rewrite() }) else { return }
+    /// The selection, or else all the text the field shows around the caret, noted as what the
+    /// result will replace. Nil, and says so, when there is none.
+    private func textToRewrite() -> String? {
         let proxy = textDocumentProxy
         let selected = proxy.selectedText ?? ""
         let text = selected.isEmpty ? (proxy.documentContextBeforeInput ?? "") + (proxy.documentContextAfterInput ?? "") : selected
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             showCardMessage("先输入文字，或选中一段文字。")
-            return
+            return nil
         }
-        let language = SharedSettings.translateLanguage, style = SharedSettings.translateStyle
         replacement = (text, selected.isEmpty, text)
-        run(title: "翻译 → \(language.chineseName)" + (style == .auto ? "" : " · \(style.chineseName)"), keepsResult: true, flows: true) { [client] in
+        return text
+    }
+
+    /// 翻译: polished, then written in the chosen language.
+    private func rewrite() {
+        guard canUseAI(then: { [weak self] in self?.rewrite() }), let text = textToRewrite() else { return }
+        let language = SharedSettings.translateLanguage, style = SharedSettings.translateStyle
+        run(title: "翻译 → \(language.chineseName)" + (style == .auto ? "" : " · \(style.chineseName)"), keepsResult: true, flowing: "正在翻译") { [client] in
             try await client.translate(text, to: language, style: style, with: SharedSettings.provider)
         }
     }
 
+    /// The same text in its own language, put right.
+    private func polish() {
+        guard canUseAI(then: { [weak self] in self?.polish() }), let text = textToRewrite() else { return }
+        run(title: "润色", keepsResult: true, flowing: "正在润色", unchanged: "这段文字已经通顺，不用修改。") { [client] in
+            try await client.polish(text, with: SharedSettings.provider)
+        }
+    }
+
     /// [done] runs once a result has come back.
-    /// [flows]: the title's arrow moves while waiting and becomes ✓ with the result.
-    private func run(title: String, keepsResult: Bool, tip: String? = nil, flows: Bool = false, done: (() -> Void)? = nil,
+    /// [flowing]: an arrow moves while waiting, and the title gets ✓ with the result.
+    /// [unchanged]: said instead of offering a replacement that changes nothing.
+    private func run(title: String, keepsResult: Bool, tip: String? = nil, flowing: String? = nil, unchanged: String? = nil, done: (() -> Void)? = nil,
                      _ work: @escaping () async throws -> String) {
         request?.cancel()
-        card.showWorking(title: title, flows: flows)
+        card.showWorking(title: title, flowing: flowing)
         showCard()
         request = Task { @MainActor [weak self] in
             do {
                 let result = try await work()
                 guard let self, !Task.isCancelled else { return }
-                if keepsResult { self.replacement?.text = result }
-                let body = tip.map { result + "\n\n" + $0 } ?? result
-                self.card.showResult(title: flows ? "✓ " + title : title, body: body, actionTitle: keepsResult ? "替换" : nil)
+                let same = unchanged != nil && self.replacement.map {
+                    $0.original.trimmingCharacters(in: .whitespacesAndNewlines) == result.trimmingCharacters(in: .whitespacesAndNewlines)
+                } == true
+                if same { self.replacement = nil } else if keepsResult { self.replacement?.text = result }
+                let body = same ? unchanged ?? result : tip.map { result + "\n\n" + $0 } ?? result
+                self.card.showResult(title: flowing != nil ? "✓ " + title : title, body: body, actionTitle: keepsResult && !same ? "替换" : nil)
                 self.showCard()
                 done?()
             } catch {
@@ -1053,7 +1075,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             : proxy.selectedText ?? ""
         guard now == replacement.original else {
             self.replacement = nil
-            card.showResult(title: "ZnKeyboard", body: "文字已经改动，请重新翻译。", actionTitle: nil)
+            card.showResult(title: "ZnKeyboard", body: "文字已经改动，请再点一次翻译或润色。", actionTitle: nil)
             showCard()
             return
         }
@@ -1064,6 +1086,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
         proxy.insertText(replacement.text)
         expectedBefore = proxy.documentContextBeforeInput
+        // What followed the old text says nothing about the new one.
+        typing.learner.onContextChanged(expectedBefore)
+        session?.fieldChanged()
         closeCard()
     }
 

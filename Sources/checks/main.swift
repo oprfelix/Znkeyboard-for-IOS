@@ -168,6 +168,12 @@ func aiChecks() async {
     check("the automatic style leaves the prompt alone", styled[0] == translated)
     check("each other style adds its own instruction", Set(styled).count == TranslateStyle.allCases.count &&
         styled.dropFirst().allSatisfy { $0.hasPrefix(translated) && $0.contains("Style chosen by the user") })
+    StubProtocol.replies = [(200, reply("那批货明天能发吗？"))]
+    let polished = try? await client.polish("那个货明天能发吗", with: provider)
+    let polishing = ((StubProtocol.bodies.last?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
+    check("polishing returns the text", polished == "那批货明天能发吗？", polished as Any)
+    check("polishing never translates", polishing.contains("rewrite assistant") && polishing.contains("Never translate") &&
+        !polishing.contains("Translation is enabled"))
     StubProtocol.replies = [(200, reply("Hi"))]
     _ = try? await client.read("你好吗", in: TranslateLanguage.all[1], with: provider)
     let read = ((StubProtocol.bodies.last?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""

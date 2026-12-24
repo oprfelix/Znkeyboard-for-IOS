@@ -121,6 +121,10 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     private var quickTranslateWidth: NSLayoutConstraint!
     /// The 文A beside the candidates: put the first one in, then translate.
     var onQuickTranslate: (() -> Void)?
+    /// 润色, in the toolbar and, once a word is in, in the arrow's place.
+    var onPolish: (() -> Void)?
+    private let polish = UIButton(type: .system)
+    private let quickPolish = CandidateBarButton(rightInset: CandidateBarView.expandInset, centerY: CandidateBarView.tileCenterY)
     private var expandShownUp: Bool?
     private var buttons: [UIButton] = []
     private var items: [String] = []
@@ -197,18 +201,31 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         fix.addTarget(self, action: #selector(fixTapped), for: .touchUpInside)
         expand.tintColor = .label
         expand.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
-        for item in [label, scroller, fix, expand] as [UIView] {
+        quickPolish.setTitle("润色", for: .normal)
+        quickPolish.setTitleColor(Palette.accent, for: .normal)
+        quickPolish.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        quickPolish.isHidden = true
+        quickPolish.addTarget(self, action: #selector(polishTapped), for: .touchUpInside)
+        for item in [label, scroller, fix, expand, quickPolish] as [UIView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             addSubview(item)
         }
         translate.setTitle("翻译", for: .normal)
         styleTool(translate)
-        styleAI(translate, symbol: "translate")
+        styleAI(translate)
         translate.backgroundColor = .clear
         translate.layer.cornerRadius = 0
         translate.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
         translate.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 12 + SlantedButton.slant)
         translate.addTarget(self, action: #selector(translateTapped), for: .touchUpInside)
+        polish.setTitle("润色", for: .normal)
+        styleTool(polish)
+        polish.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        polish.backgroundColor = Palette.accentTint
+        polish.layer.cornerRadius = 17
+        polish.layer.cornerCurve = .continuous
+        polish.setContentCompressionResistancePriority(.required, for: .horizontal)
+        polish.addTarget(self, action: #selector(polishTapped), for: .touchUpInside)
         // The lower layer: the language shows from under 翻译's slanted edge.
         translatePill.backgroundColor = Palette.accentTintUnder
         // A capsule: its end follows the keyboard's big top corner instead of fighting it.
@@ -268,7 +285,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         translate.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         translate.titleLabel?.lineBreakMode = .byTruncatingTail
         languageChip.setContentCompressionResistancePriority(.required, for: .horizontal)
-        for item in [translatePill, offer, offerClose, spacer, clipboardButton, phrasesButton, helpButton] as [UIView] { tools.addArrangedSubview(item) }
+        for item in [translatePill, polish, offer, offerClose, spacer, clipboardButton, phrasesButton, helpButton] as [UIView] { tools.addArrangedSubview(item) }
         addSubview(tools)
         NSLayoutConstraint.activate([
             tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -278,6 +295,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
             tools.topAnchor.constraint(equalTo: topAnchor, constant: -3),
             tools.bottomAnchor.constraint(equalTo: bottomAnchor),
             translatePill.heightAnchor.constraint(equalToConstant: 34),
+            polish.heightAnchor.constraint(equalToConstant: 34),
             translate.leadingAnchor.constraint(equalTo: translatePill.leadingAnchor),
             translate.topAnchor.constraint(equalTo: translatePill.topAnchor),
             translate.bottomAnchor.constraint(equalTo: translatePill.bottomAnchor),
@@ -302,6 +320,10 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
             expand.topAnchor.constraint(equalTo: topAnchor),
             expand.bottomAnchor.constraint(equalTo: bottomAnchor),
             expand.widthAnchor.constraint(equalToConstant: 44 + Self.expandInset),
+            quickPolish.leadingAnchor.constraint(equalTo: expand.leadingAnchor),
+            quickPolish.trailingAnchor.constraint(equalTo: expand.trailingAnchor),
+            quickPolish.topAnchor.constraint(equalTo: expand.topAnchor),
+            quickPolish.bottomAnchor.constraint(equalTo: expand.bottomAnchor),
             quickTranslate.trailingAnchor.constraint(equalTo: expand.leadingAnchor),
             quickTranslate.topAnchor.constraint(equalTo: topAnchor),
             quickTranslate.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -314,10 +336,11 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("no storyboards") }
 
-    /// [translatable]: the 文A shows beside the candidates. [context]: what the items are for;
+    /// [translatable]: the 文A shows beside the candidates. [polishable]: 润色 takes the
+    /// arrow's place. [context]: what the items are for;
     /// while it stays the same, a reordering leaves the row where the user swiped it.
     func show(label text: String, items: [String], fixTitle: String?, expanded: Bool, selected: Int? = nil, translatable: Bool = false,
-              context: String? = nil) {
+              polishable: Bool = false, context: String? = nil) {
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
         let diagnosticStart = onDiagnosticRefresh == nil ? 0.0 : ProcessInfo.processInfo.systemUptime
         defer {
@@ -347,7 +370,8 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         fix.isHidden = fixTitle == nil
         let width: CGFloat = fixTitle == nil ? 0 : 48
         if fixWidth.constant != width { fixWidth.constant = width }
-        setExpand(hidden: items.isEmpty, up: expanded)
+        setExpand(hidden: items.isEmpty || polishable, up: expanded)
+        quickPolish.isHidden = items.isEmpty || !polishable
         self.items = items
         layoutIfNeeded()
         placeItems()
@@ -477,16 +501,22 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         userScrolled = false
         tools.isHidden = false
         quickTranslate.isHidden = true
+        quickPolish.isHidden = true
         // Its first character is enough, no two languages share one; the list has the full names.
         languageChip.setTitle(String(languageName.prefix(1)), for: .normal)
         languageChip.setImage(UIImage(systemName: choosingLanguage ? "chevron.up" : "chevron.down",
                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)), for: .normal)
         translatePill.isHidden = offering
+        polish.isHidden = offering
         translate.setTitle(selection ? "翻译选中" : "翻译", for: .normal)
+        // The longer title and 润色 don't both fit a narrow phone with the icon.
+        translate.setImage(selection && bounds.width < 390 ? nil : translateIcon, for: .normal)
         // Grey with nothing to translate; a tap still says why.
         let color: UIColor = hasText ? Palette.accent : .secondaryLabel
         translate.tintColor = color
         translate.setTitleColor(color, for: .normal)
+        polish.setTitleColor(color, for: .normal)
+        polish.accessibilityLabel = selection ? "润色选中的文字" : "润色"
         translate.accessibilityLabel = (selection ? "翻译选中的文字成" : "翻译成") + languageName
         languageChip.accessibilityLabel = "更换翻译语言，当前\(languageName)"
         offer.isHidden = !offering
@@ -502,18 +532,21 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
     }
 
+    private let translateIcon = UIImage(systemName: "translate", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .regular))
+
     /// The AI tools are tinted, so they don't read as keys that type something.
-    private func styleAI(_ button: UIButton, symbol: String) {
+    private func styleAI(_ button: UIButton) {
         button.tintColor = Palette.accent
         button.setTitleColor(Palette.accent, for: .normal)
         button.backgroundColor = Palette.accentTint
-        button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .regular)), for: .normal)
+        button.setImage(translateIcon, for: .normal)
         button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 14)
         button.titleEdgeInsets = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: -4)
     }
 
     @objc private func translateTapped() { onTranslate?() }
     @objc private func quickTranslateTapped() { onQuickTranslate?() }
+    @objc private func polishTapped() { onPolish?() }
     @objc private func languageTapped() { onLanguage?() }
     @objc private func offerTapped() { onOffer?() }
     @objc private func offerCloseTapped() { onDismissOffer?() }
