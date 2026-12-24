@@ -504,6 +504,12 @@ public final class KeyboardSession {
         return true
     }
 
+    /// Caps Lock was turned off: the English typed with it is finished, and letters are pinyin again.
+    /// A single Shift does not end it, so the rest of "Hello" stays English.
+    public func capsLockReleased() {
+        englishRun = false
+    }
+
     public func toggleLanguage() {
         settle(source: .language)
         closeOffer()

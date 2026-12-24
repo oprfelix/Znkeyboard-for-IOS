@@ -155,6 +155,8 @@ final class KeyboardKeysView: UIView {
     var onEndPointing: (() -> Void)?
     /// A layout chosen by holding the language key: true for 9 keys.
     var onChooseLayout: ((Bool) -> Void)?
+    /// Shift was tapped to turn Caps Lock off.
+    var onCapsLockReleased: (() -> Void)?
     /// A letter typed: its text, how the touch fitted each key, and the learner's record of it.
     var onLetter: ((String, [Float]?, TypingLearner.Sample?) -> Void)?
     var typing: AdaptiveTyping?
@@ -1251,7 +1253,9 @@ final class KeyboardKeysView: UIView {
         case let .key(key):
             onKey?(key)
         case .shift:
+            let wasLocked = shiftState.mode == .locked
             shiftState.shiftTapped(beganAt: press.beganAt, endedAt: ProcessInfo.processInfo.systemUptime)
+            if wasLocked { onCapsLockReleased?() }
             rebuild()
         case .symbols:
             holdTimer?.invalidate()

@@ -190,6 +190,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         keys.onBeginPointing = { [weak self] in self?.session?.beginPointing() ?? false }
         keys.onMovePointer = { [weak self] steps in self?.session?.movePointer(steps) }
         keys.onEndPointing = { [weak self] in self?.session?.endPointing() }
+        keys.onCapsLockReleased = { [weak self] in self?.session?.capsLockReleased() }
         keys.onChooseLayout = { [weak self] nine in self?.chooseLayout(nine) }
         keys.onLayoutMenu = { UserDefaults.standard.set(Self.layoutHintLimit, forKey: Self.layoutHintKey) }
         typing.load()

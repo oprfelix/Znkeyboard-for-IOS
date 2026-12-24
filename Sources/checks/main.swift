@@ -1137,6 +1137,21 @@ func englishSmartChecks(_ args: [String]) {
     check("25 shifted/canonical inputs preserve exact existing direct-commit behavior",
           uppercaseCount == 25 && uppercaseFailures.isEmpty, (uppercaseCount, uppercaseFailures))
 
+    let capsField = FakeField()
+    let capsSession = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                      english: EnglishWords(words: text), target: capsField)
+    "USB".forEach { capsSession.type($0) }
+    capsSession.capsLockReleased()
+    "nihao".forEach { capsSession.type($0) }
+    check("letters are pinyin again once Caps Lock is off",
+          capsField.text.hasPrefix("USB") && capsSession.composing == "nihao" && capsSession.candidates.first?.text == "你好",
+          (capsField.text, capsSession.composing))
+    let shiftField = FakeField()
+    let shiftSession = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon),
+                                       english: EnglishWords(words: text), target: shiftField)
+    "Hello".forEach { shiftSession.type($0) }
+    check("a word begun with a single Shift stays English", shiftField.text == "Hello" && !shiftSession.isComposing, shiftField.text)
+
     let known = Set(byKey.keys)
     var unknowns: [String] = []
     var suffix = 0
