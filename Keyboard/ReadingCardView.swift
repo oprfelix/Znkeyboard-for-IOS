@@ -1,3 +1,4 @@
+import PinyinCore
 import UIKit
 
 /// A translation above the keys, so the keyboard stays up.
@@ -31,8 +32,8 @@ final class ReadingCardView: UIView {
         body.textContainerInset = .zero
         body.textContainer.lineFragmentPadding = 0
         action.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
-        action.setTitleColor(.white, for: .normal)
-        action.backgroundColor = .systemBlue
+        action.setTitleColor(Palette.onSolid, for: .normal)
+        action.backgroundColor = Palette.solid
         action.layer.cornerRadius = 10
         action.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         action.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
@@ -112,14 +113,14 @@ final class FlowArrowView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         for _ in 0..<3 {
             let dot = UIView()
-            dot.backgroundColor = .systemBlue
+            dot.backgroundColor = Palette.accent
             dot.layer.cornerRadius = 3
             dot.widthAnchor.constraint(equalToConstant: 6).isActive = true
             dot.heightAnchor.constraint(equalToConstant: 6).isActive = true
             dots.append(dot)
             stack.addArrangedSubview(dot)
         }
-        head.tintColor = .systemBlue
+        head.tintColor = Palette.accent
         stack.addArrangedSubview(head)
         addSubview(stack)
         NSLayoutConstraint.activate([

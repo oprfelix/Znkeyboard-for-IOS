@@ -8,16 +8,19 @@ struct ZnKeyboardApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(store).tint(Brand.blue)
+            RootView().environmentObject(store).tint(Brand.accent)
+                .toggleStyle(SwitchToggleStyle(tint: Brand.solid))
         }
     }
 }
 
 enum Brand {
-    /// The blue of the app icon.
-    static let blue = Color(red: 0.27, green: 0.52, blue: 1)
-    /// Where the hero card's gradient ends: the blue leaning to violet.
-    static let violet = Color(red: 0.45, green: 0.38, blue: 0.98)
+    static let accent = Color(uiColor: Palette.accent)
+    static let solid = Color(uiColor: Palette.solid)
+    static let onSolid = Color(uiColor: Palette.onSolid)
+    static let card = Color(uiColor: Palette.card)
+    static let tint = Color(uiColor: Palette.accentTint)
+    static let page = Color(uiColor: Palette.page)
 }
 
 /// A setting's icon: the tint on a pale tile of itself. One colour for every row, so the page
@@ -27,9 +30,9 @@ struct TileLabelStyle: LabelStyle {
         HStack(spacing: 12) {
             configuration.icon
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Brand.blue)
+                .foregroundStyle(Brand.accent)
                 .frame(width: 29, height: 29)
-                .background(Brand.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Brand.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             configuration.title
         }
     }
@@ -59,30 +62,9 @@ extension View {
         }
     }
 
-    /// The pages' backdrop: the grouped grey with a faint wash of the brand colours at the top,
-    /// for the glass to show.
-    func ambientBackground() -> some View {
-        scrollContentBackground(.hidden).background(AmbientBackground())
-    }
-}
-
-struct AmbientBackground: View {
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let strength = scheme == .dark ? 0.32 : 0.22
-        ZStack(alignment: .top) {
-            Color(.systemGroupedBackground)
-            GeometryReader { geo in
-                Circle().fill(Brand.blue).frame(width: geo.size.width * 0.9)
-                    .blur(radius: 90).opacity(strength)
-                    .offset(x: -geo.size.width * 0.3, y: -geo.size.width * 0.35)
-                Circle().fill(Brand.violet).frame(width: geo.size.width * 0.8)
-                    .blur(radius: 90).opacity(strength)
-                    .offset(x: geo.size.width * 0.45, y: -geo.size.width * 0.15)
-            }
-        }
-        .ignoresSafeArea()
+    /// The pages' backdrop: one calm colour, so the cards and the accent stand out.
+    func pageBackground() -> some View {
+        scrollContentBackground(.hidden).background(Brand.page.ignoresSafeArea())
     }
 }
 
@@ -254,7 +236,7 @@ struct RootView: View {
         .fullScreenCover(isPresented: $guiding) {
             OnboardingView { guiding = false; onboardingDone = true }
                 .environmentObject(store)
-                .tint(Brand.blue)
+                .tint(Brand.accent)
         }
     }
 }
@@ -295,7 +277,7 @@ struct TranslatePage: View {
                     }
                 }
             }
-            .ambientBackground()
+            .pageBackground()
             .navigationTitle("翻译")
             .navigationDestination(for: TranslateRoute.self) { route in
                 switch route {
@@ -351,12 +333,12 @@ struct TranslatePage: View {
                 .glass(Capsule(), tint: .orange, interactive: true)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .glass(Card.shape)
+        .background(Brand.card, in: Card.shape)
         .padding(1)
         .contentShape(Rectangle())
     }
 
-    /// The two directions the app translates, on glass; a tap on a language changes it. Only the
+    /// The two directions the app translates; a tap on a language changes it. Only the
     /// target is chosen: the AI reads whatever language the user writes or receives.
     private var languageCard: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -365,7 +347,7 @@ struct TranslatePage: View {
             languageLine("收到的消息", $store.reading)
         }
         .padding(20)
-        .glass(Card.shape)
+        .background(Brand.card, in: Card.shape)
     }
 
     private func languageLine(_ title: String, _ value: Binding<TranslateLanguage>) -> some View {
@@ -385,9 +367,9 @@ struct TranslatePage: View {
             Text(value.wrappedValue.chineseName).font(.title3.weight(.semibold))
             Image(systemName: "chevron.down").font(.caption.weight(.bold)).opacity(0.8)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Brand.onSolid)
         .padding(.horizontal, 16).padding(.vertical, 8)
-        .glass(Capsule(), tint: Brand.blue, interactive: true)
+        .glass(Capsule(), tint: Brand.solid, interactive: true)
         if store.aiConfigured {
             Menu {
                 Picker(title, selection: value) {
@@ -431,7 +413,7 @@ struct AIServicePage: View {
                 Label("文字从手机直接发给服务商，不经过我们的服务器。", systemImage: "lock.shield")
             }
         }
-        .ambientBackground()
+        .pageBackground()
         .navigationTitle("AI 服务")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -509,7 +491,7 @@ struct ApiKeyPage: View {
                 }
             }
         }
-        .ambientBackground()
+        .pageBackground()
         .navigationTitle("API Key")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -629,7 +611,7 @@ struct KeyboardPage: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .ambientBackground()
+            .pageBackground()
             .navigationTitle("键盘")
         }
     }
@@ -742,13 +724,13 @@ struct LayoutCard: View {
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 HStack(spacing: 5) {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? Brand.blue : Color.secondary.opacity(0.5))
+                        .foregroundStyle(selected ? Brand.accent : Color.secondary.opacity(0.5))
                     Text(title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(.primary)
                 }
             }
             .padding(12)
-            .glass(Card.shape)
-            .overlay(Card.shape.strokeBorder(selected ? Brand.blue : .clear, lineWidth: 2))
+            .background(Brand.card, in: Card.shape)
+            .overlay(Card.shape.strokeBorder(selected ? Brand.accent : .clear, lineWidth: 2))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -779,7 +761,7 @@ struct LayoutCard: View {
 
     private var key: some View {
         RoundedRectangle(cornerRadius: 2, style: .continuous)
-            .fill(selected ? Brand.blue.opacity(0.55) : Color.secondary.opacity(0.35))
+            .fill(selected ? Brand.accent.opacity(0.55) : Color.secondary.opacity(0.35))
     }
 }
 
@@ -818,7 +800,7 @@ struct FuzzyPage: View {
                 Text("平翘舌、前后鼻音分不清时打开，打哪个音都能出字。")
             }
         }
-        .ambientBackground()
+        .pageBackground()
         .navigationTitle("模糊音")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -854,7 +836,7 @@ struct PhrasesPage: View {
             }
         }
         .toolbar { if !store.phrases.isEmpty { EditButton() } }
-        .ambientBackground()
+        .pageBackground()
         .navigationTitle("常用语")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -895,7 +877,7 @@ struct AboutPage: View {
                     link("官网", "globe", "https://zn.2amz.com")
                 }
             }
-            .ambientBackground()
+            .pageBackground()
             .navigationTitle("关于")
         }
     }
@@ -926,7 +908,7 @@ struct AppIcon: View {
             if let icon = UIImage(named: "AppIcon60x60") {
                 Image(uiImage: icon).resizable()
             } else {
-                Brand.blue
+                Brand.accent
             }
         }
         .frame(width: size, height: size)
@@ -1000,7 +982,7 @@ struct OnboardingView: View {
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
-                    .foregroundStyle(Brand.blue)
+                    .foregroundStyle(Brand.accent)
                 } footer: {
                     if current != .finished { Text("没完成的步骤，之后在「翻译」页顶部可以继续。") }
                 }
@@ -1089,13 +1071,15 @@ struct OnboardingView: View {
                 HStack {
                     Text(Self.sample).font(.body)
                     Spacer()
-                    Button(copiedSample ? "已复制" : "复制") {
+                    Button {
                         UIPasteboard.general.string = Self.sample
                         copiedSample = true
                         practiceFocus += 1
+                    } label: {
+                        Text(copiedSample ? "已复制" : "复制").foregroundStyle(Brand.onSolid)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Brand.blue)
+                    .tint(Brand.solid)
                 }
                 .padding(10)
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1112,11 +1096,11 @@ struct OnboardingView: View {
     private func step(_ number: Int, _ title: String, done: Bool, current: Bool, detail: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
-                Circle().fill(done ? Color.green : (current ? Brand.blue : Color(.systemGray3)))
+                Circle().fill(done ? Color.green : (current ? Brand.solid : Color(.systemGray3)))
                 if done {
                     Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.white)
                 } else {
-                    Text("\(number)").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    Text("\(number)").font(.caption.weight(.semibold)).foregroundStyle(current ? Brand.onSolid : .white)
                 }
             }
             .frame(width: 22, height: 22)

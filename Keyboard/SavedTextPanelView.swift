@@ -1,3 +1,4 @@
+import PinyinCore
 import UIKit
 
 /// What was copied, the user's phrases, or how the AI tools work, in the place of the keys. The
@@ -54,8 +55,8 @@ final class SavedTextPanelView: UIView {
         clear.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
         read.setTitle("翻译剪贴板里的外文", for: .normal)
         read.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        read.setTitleColor(.systemBlue, for: .normal)
-        read.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.15)
+        read.setTitleColor(Palette.accent, for: .normal)
+        read.backgroundColor = Palette.accentTint
         read.layer.cornerRadius = 9
         read.addTarget(self, action: #selector(readTapped), for: .touchUpInside)
         list.alwaysBounceVertical = true
@@ -140,7 +141,7 @@ final class SavedTextPanelView: UIView {
         let text = NSMutableAttributedString()
         let heading = UIFont.systemFont(ofSize: 15, weight: .semibold)
         if let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: heading))?
-            .withTintColor(.systemBlue, renderingMode: .alwaysOriginal) {
+            .withTintColor(Palette.accent, renderingMode: .alwaysOriginal) {
             text.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
             text.append(NSAttributedString(string: " "))
         }
@@ -163,8 +164,8 @@ final class SavedTextPanelView: UIView {
         let button = UIButton(type: .system)
         button.setTitle(title, for: .normal)
         button.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
-        button.setTitleColor(destructive ? .white : .systemBlue, for: .normal)
-        button.backgroundColor = destructive ? .systemRed : UIColor.systemBlue.withAlphaComponent(0.15)
+        button.setTitleColor(destructive ? .white : Palette.accent, for: .normal)
+        button.backgroundColor = destructive ? .systemRed : Palette.accentTint
         button.layer.cornerRadius = 7
         button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         button.addTarget(self, action: selector, for: .touchUpInside)

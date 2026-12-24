@@ -89,10 +89,15 @@ final class KeyboardKeysView: UIView {
     private static let fills: CGFloat = 0
     private static let symbolKey: CGFloat = 1.22
     private static let wideSymbolKey: CGFloat = 1.47
-    /// Sampled from the system keyboard, which fills every key alike in both appearances.
-    static let letterKey = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 61.0 / 255, alpha: 1) : .white }
-    /// A key held down, as on the system keyboard: the grey of its function keys, the label unchanged.
-    static let pressedKey = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 34.0 / 255, alpha: 1) : UIColor(red: 172.0 / 255, green: 177.0 / 255, blue: 185.0 / 255, alpha: 1) }
+    /// Every key alike, as on the system keyboard, but for return, which carries the accent.
+    static let letterKey = Palette.key
+    /// A key held down, the label unchanged.
+    static let pressedKey = Palette.keyPressed
+
+    private static func fill(of cell: KeyCell, pressed: Bool) -> UIColor {
+        if case .key(.returnKey) = cell.action { return pressed ? Palette.solidPressed : Palette.solid }
+        return pressed ? pressedKey : letterKey
+    }
 
     var onKey: ((Key) -> Void)?
     /// How long a touch took to handle on the main thread, in ms, for the 性能诊断 page.
@@ -366,14 +371,14 @@ final class KeyboardKeysView: UIView {
         cell.text = title
         cell.textAlignment = .center
         cell.font = font(for: title, action)
-        cell.textColor = .label
+        if case .key(.returnKey) = action { cell.textColor = Palette.onSolid } else { cell.textColor = .label }
         cell.isUserInteractionEnabled = false
         cell.layer.cornerRadius = Self.cornerRadius
-        cell.layer.backgroundColor = Self.letterKey.resolvedColor(with: traitCollection).cgColor
         cell.action = action
+        cell.layer.backgroundColor = Self.fill(of: cell, pressed: false).resolvedColor(with: traitCollection).cgColor
         if let symbol = symbol(for: action) {
             let icon = UIImageView(image: UIImage(systemName: symbol, withConfiguration: Self.iconConfiguration))
-            icon.tintColor = .label
+            icon.tintColor = cell.textColor
             cell.addSubview(icon)
             cell.icon = icon
         }
@@ -816,8 +821,8 @@ final class KeyboardKeysView: UIView {
         for (index, view) in layoutMenu.arrangedSubviews.enumerated() {
             guard let label = view as? UILabel else { continue }
             let picked = (index == 0) == first
-            label.backgroundColor = picked ? .systemBlue : .clear
-            label.textColor = picked ? .white : .label
+            label.backgroundColor = picked ? Palette.solid : .clear
+            label.textColor = picked ? Palette.onSolid : .label
         }
     }
 
@@ -1144,7 +1149,7 @@ final class KeyboardKeysView: UIView {
     }
 
     private func setPressed(_ cell: KeyCell, _ pressed: Bool, diagnosticID: UInt64? = nil) {
-        cell.layer.backgroundColor = (pressed ? Self.pressedKey : Self.letterKey).resolvedColor(with: traitCollection).cgColor
+        cell.layer.backgroundColor = Self.fill(of: cell, pressed: pressed).resolvedColor(with: traitCollection).cgColor
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
         noteDiagnosticPressed(diagnosticID, pressed: pressed)
 #endif
@@ -1512,7 +1517,7 @@ final class Stage3Timing {
 }
 #endif
 
-/// A blue bubble with a tail pointing down at a key. Touches go through it to the keys.
+/// A solid bubble with a tail pointing down at a key. Touches go through it to the keys.
 private final class LayoutHintView: UIView {
     private let label = UILabel()
     private let bubble = UIView()
@@ -1524,10 +1529,10 @@ private final class LayoutHintView: UIView {
         isUserInteractionEnabled = false
         label.text = text
         label.font = .systemFont(ofSize: 15, weight: .medium)
-        label.textColor = .white
+        label.textColor = Palette.onSolid
         label.textAlignment = .center
-        tail.backgroundColor = .systemBlue
-        bubble.backgroundColor = .systemBlue
+        tail.backgroundColor = Palette.solid
+        bubble.backgroundColor = Palette.solid
         bubble.layer.cornerRadius = 9
         addSubview(tail)
         addSubview(bubble)

@@ -176,14 +176,14 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         scroller.onTouchCancel = scroller.onTouchUp
         fixWidth = fix.widthAnchor.constraint(equalToConstant: 0)
         fixWidth.isActive = true
-        // The translate control's own icon and blue, on the same tile as the arrow beside it.
+        // The translate control's own icon and colour, on the same tile as the arrow beside it.
         if let icon = UIImage(systemName: "translate", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)) {
             quickTranslate.setImage(icon, for: .normal)
-            quickTranslate.tintColor = .systemBlue
+            quickTranslate.tintColor = Palette.accent
         } else {
             // The symbol came with iOS 17.4; without it the button would be blank.
             quickTranslate.setTitle("译", for: .normal)
-            quickTranslate.setTitleColor(.systemBlue, for: .normal)
+            quickTranslate.setTitleColor(Palette.accent, for: .normal)
             quickTranslate.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
         }
         quickTranslate.accessibilityLabel = "翻译"
@@ -210,15 +210,15 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         translate.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 12 + SlantedButton.slant)
         translate.addTarget(self, action: #selector(translateTapped), for: .touchUpInside)
         // The lower layer: the language shows from under 翻译's slanted edge.
-        translatePill.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.1)
+        translatePill.backgroundColor = Palette.accentTintUnder
         // A capsule: its end follows the keyboard's big top corner instead of fighting it.
         translatePill.layer.cornerRadius = 17
         translatePill.layer.cornerCurve = .continuous
         translatePill.clipsToBounds = true
         // Quieter than 翻译: it sets where translate goes, it doesn't translate.
         languageChip.titleLabel?.font = .systemFont(ofSize: 14)
-        languageChip.setTitleColor(.systemBlue, for: .normal)
-        languageChip.tintColor = .systemBlue
+        languageChip.setTitleColor(Palette.accent, for: .normal)
+        languageChip.tintColor = Palette.accent
         languageChip.semanticContentAttribute = .forceRightToLeft
         languageChip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 12)
         languageChip.imageEdgeInsets = UIEdgeInsets(top: 0, left: 3, bottom: 0, right: -3)
@@ -231,8 +231,8 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         }
         styleTool(offer)
         // Copied text waits for an answer, so this is the one solid button.
-        offer.setTitleColor(.white, for: .normal)
-        offer.backgroundColor = .systemBlue
+        offer.setTitleColor(Palette.onSolid, for: .normal)
+        offer.backgroundColor = Palette.solid
         offer.contentHorizontalAlignment = .leading
         offer.titleLabel?.lineBreakMode = .byTruncatingTail
         offer.addTarget(self, action: #selector(offerTapped), for: .touchUpInside)
@@ -445,7 +445,8 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         if index < buttons.count { return buttons[index] }
         let button = UIButton(type: .custom)
         button.tag = index
-        button.setTitleColor(.label, for: .normal)
+        // The first one is what the space bar types.
+        button.setTitleColor(index == 0 ? Palette.accent : .label, for: .normal)
         // The row takes the touches, or a quick flick that lands on a word would not scroll it.
         button.isUserInteractionEnabled = false
         button.layer.cornerRadius = 8
@@ -483,7 +484,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         translatePill.isHidden = offering
         translate.setTitle(selection ? "翻译选中" : "翻译", for: .normal)
         // Grey with nothing to translate; a tap still says why.
-        let color: UIColor = hasText ? .systemBlue : .secondaryLabel
+        let color: UIColor = hasText ? Palette.accent : .secondaryLabel
         translate.tintColor = color
         translate.setTitleColor(color, for: .normal)
         translate.accessibilityLabel = (selection ? "翻译选中的文字成" : "翻译成") + languageName
@@ -503,9 +504,9 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
 
     /// The AI tools are tinted, so they don't read as keys that type something.
     private func styleAI(_ button: UIButton, symbol: String) {
-        button.tintColor = .systemBlue
-        button.setTitleColor(.systemBlue, for: .normal)
-        button.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.15)
+        button.tintColor = Palette.accent
+        button.setTitleColor(Palette.accent, for: .normal)
+        button.backgroundColor = Palette.accentTint
         button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .regular)), for: .normal)
         button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 14)
         button.titleEdgeInsets = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: -4)
@@ -668,9 +669,7 @@ final class SlantedButton: UIButton {
     static let slant: CGFloat = 10
     private let shape = CAShapeLayer()
     /// Opaque, so the shadow falls on the lower layer and not through this one.
-    fileprivate static let fill = UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.14, green: 0.27, blue: 0.45, alpha: 1)
-        : UIColor(red: 0.80, green: 0.89, blue: 1.0, alpha: 1) }
+    fileprivate static let fill = Palette.accentTint
 
     override init(frame: CGRect) {
         super.init(frame: frame)

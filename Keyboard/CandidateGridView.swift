@@ -1,3 +1,4 @@
+import PinyinCore
 import UIKit
 
 /// All the candidates, opened from the bar's arrow, in the place of the keys.
@@ -69,7 +70,7 @@ final class CandidateGridView: CandidateScroller {
             button.tag = buttons.count
             button.titleLabel?.font = Self.font
             button.titleLabel?.lineBreakMode = .byTruncatingTail
-            button.setTitleColor(.label, for: .normal)
+            button.setTitleColor(button.tag == 0 ? Palette.accent : .label, for: .normal)
             button.setTitleColor(.secondaryLabel, for: .highlighted)
             button.activateCandidate = { [weak self, weak button] in
                 guard let self, let button, let complete = self.onPress?(button.tag) else { return false }

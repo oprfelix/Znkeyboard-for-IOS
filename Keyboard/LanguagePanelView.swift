@@ -41,8 +41,8 @@ final class LanguagePanelView: UIView {
     func show(selected: TranslateLanguage) {
         for (button, language) in zip(buttons, TranslateLanguage.all) {
             let picked = language == selected
-            button.backgroundColor = picked ? .systemBlue : KeyboardKeysView.letterKey
-            button.setTitleColor(picked ? .white : .label, for: .normal)
+            button.backgroundColor = picked ? Palette.solid : KeyboardKeysView.letterKey
+            button.setTitleColor(picked ? Palette.onSolid : .label, for: .normal)
             button.titleLabel?.font = .systemFont(ofSize: 16, weight: picked ? .semibold : .regular)
             button.accessibilityTraits = picked ? [.button, .selected] : .button
         }
