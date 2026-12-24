@@ -19,6 +19,8 @@ final class SavedTextPanelView: UIView {
     private static let help: [(symbol: String, title: String, body: String)] = [
         ("doc.on.doc", "翻译复制的外文",
          "在聊天里长按对方的外文消息，点「拷贝」，回到输入框，点「翻译刚复制的外文」。译文只给你看，不会打进输入框。按钮关掉了，也可以点下面的按钮翻译。"),
+        ("hand.raised", "不想每次都确认粘贴",
+         "打开 ZnKeyboard App，点「输入与手感」，再点最下面的「不再询问粘贴」，照图把「从其他 App 粘贴」改成「允许」。"),
         ("translate", "翻译",
          "打好中文，点「翻译」，看过译文点「替换」。点「翻译」旁边的语言可以换成别的语言；选中一段文字就只翻译这段。"),
         ("wand.and.stars", "润色",
