@@ -207,7 +207,7 @@ struct HomePage: View {
             }
             .padding(5)
             .background(Brand.card, in: Card.shape)
-            Text("打字时长按键盘上的「中」（九宫格里是「英」），也可以切换。")
+            Text("打字时长按键盘上的「中」（九宫格里是「中/英」），也可以切换。")
                 .font(.footnote).foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
         }

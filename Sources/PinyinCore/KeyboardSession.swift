@@ -336,14 +336,10 @@ public final class KeyboardSession {
         update("")
     }
 
-    /// The 9-key keyboard's ^^ key: 分隔 inside a composition.
+    /// The 9-key keyboard's 分隔 key.
     public func separator() {
         leaveSpelling()
-        if isComposing {
-            if !composing.hasSuffix("'") { update(composing + "'") }
-        } else {
-            typeLiteral("^_^")
-        }
+        if isComposing, !composing.hasSuffix("'") { update(composing + "'") }
     }
 
     /// Locks spelling [index]; with nothing left to spell, another one can still replace it.
@@ -357,13 +353,6 @@ public final class KeyboardSession {
         spellingBase = finished ? base : nil
         spellingIndex = finished ? index : nil
         update(locked)
-    }
-
-    /// The 选拼音 key: the next spelling.
-    public func nextSpelling() {
-        settle(source: .spelling)
-        if spellings.isEmpty { return }
-        chooseSpelling(((spellingIndex ?? -1) + 1) % spellings.count)
     }
 
     /// The marks key: lists them in the row of candidates.

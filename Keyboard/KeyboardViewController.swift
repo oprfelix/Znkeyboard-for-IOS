@@ -14,7 +14,6 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
     private let typing = AdaptiveTyping()
     private var afterConsent: (() -> Void)?
     private let bar = CandidateBarView()
-    private let spellingRow = SpellingRowView()
     private var session: KeyboardSession?
     private var heightConstraint: NSLayoutConstraint?
     /// How composed and finished text goes into the field.
@@ -39,23 +38,17 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
     private static let barHeight: CGFloat = 43
     /// Without the system's own margin the bar would touch the top edge.
     private static let topMargin: CGFloat = CandidateBarView.systemLeavesTopMargin ? 0 : 8
-    private static let spellingHeight: CGFloat = 30
     private static let multiTapWindow: CFTimeInterval = 0.8
     /// The field shows a few hundred characters before the caret; a long line takes more reads.
     private static let maxLineReads = 8
     private var barHeight: NSLayoutConstraint!
-    private var spellingRowHeight: NSLayoutConstraint!
     private var keysHeight: CGFloat { keys.preferredHeight }
-    /// Chinese 9-key keeps a fixed row so reading availability cannot resize the keyboard.
-    private var spellingSize: CGFloat {
-        keys.nineKey && session?.language == .chinese ? Self.spellingHeight : 0
-    }
     private var displayableSpellings: [String] {
         guard keys.nineKey, session?.language == .chinese else { return [] }
         return session?.spellings ?? []
     }
     private var lastMultiTap: (letters: String, index: Int, upper: Bool, at: CFTimeInterval)?
-    private var keyboardHeight: CGFloat { Self.topMargin + Self.barHeight + keysHeight + spellingSize }
+    private var keyboardHeight: CGFloat { Self.topMargin + Self.barHeight + keysHeight }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -76,21 +69,16 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         }
         guard let root = view else { return }
         root.isMultipleTouchEnabled = true
-        for item in [card, spellingRow, bar, keys, grid] as [UIView] {
+        for item in [card, bar, keys, grid] as [UIView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(item)
         }
         barHeight = bar.heightAnchor.constraint(equalToConstant: Self.barHeight)
-        spellingRowHeight = spellingRow.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.topMargin),
             card.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             card.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            spellingRow.topAnchor.constraint(equalTo: card.bottomAnchor),
-            spellingRow.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            spellingRow.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            spellingRowHeight,
-            bar.topAnchor.constraint(equalTo: spellingRow.bottomAnchor),
+            bar.topAnchor.constraint(equalTo: card.bottomAnchor),
             bar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             barHeight,
@@ -161,7 +149,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         bar.onHelp = { [weak self] in self?.toggleSaved(.help) }
         saved.onRead = { [weak self] in self?.readFromBar() }
         grid.onPress = { [weak self] index in self?.candidatePress(at: index, trackField: false) }
-        spellingRow.onTap = { [weak self] index in self?.session?.chooseSpelling(index) }
+        keys.onSpelling = { [weak self] index in self?.session?.chooseSpelling(index) }
         bar.onExpand = { [weak self] in self?.session?.toggleExpanded() }
         cardHeight = card.heightAnchor.constraint(equalToConstant: 0)
         cardHeight.isActive = true
@@ -192,7 +180,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         keys.onKeyTime = { [weak self] ms in self?.noteKeyTime(ms) }
         keys.onDeliveryTime = { [weak self] ms in self?.noteDelivery(ms) }
         keys.onLetter = { [weak self] text, tap, sample in self?.typed(text, tap, sample) }
-        keys.onHeldDigit = { [weak self] digit in self?.replaceWithDigit(digit) }
+        keys.onHeldCharacter = { [weak self] character in self?.replaceTyped(with: character) }
         layoutSignal = LayoutSignal { [weak self] in
             let nine = SharedSettings.nineKey
             if let self, self.keys.nineKey != nine { self.showLayout(nine) }
@@ -678,16 +666,16 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         keys.showLayoutHint()
     }
 
-    /// A letter of the top row held down: it went in as the finger landed, so it is taken back and
-    /// its digit put in. A composition under way goes in first, as before any other mark.
-    private func replaceWithDigit(_ digit: Character) {
+    /// A letter of the top row or a mark held down: it went in as the finger landed, so it is taken
+    /// back and its digit or other mark put in. A composition under way goes in first, as before any other mark.
+    private func replaceTyped(with character: Character) {
         guard let session else { return }
         session.beginInputTiming()
         defer { session.endInputTiming() }
         typing.learner.onBackspace()
         session.backspace()
-        typing.learner.onCommitted(digit, nil)
-        session.typeLiteral(String(digit))
+        typing.learner.onCommitted(character, nil)
+        session.typeLiteral(String(character))
         afterKey(session)
     }
 
@@ -760,7 +748,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         case let .digit(digit): session.typeDigit(digit)
         case .punctuation: session.offerPunctuation()
         case .separator: session.separator()
-        case .nextSpelling: session.nextSpelling()
+        case .clear: session.discardComposition()
         case .emoji: session.offerEmoji()
         case let .letters(letters): multiTap(letters, session)
         case .language: session.toggleLanguage()
@@ -780,13 +768,12 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
             bar.show(label: "词典没有加载", items: [], fixTitle: nil, expanded: false)
             return
         }
-        // Keep reading content separate from the fixed row height for this keyboard mode.
         let spellings = displayableSpellings
         layoutCard()
         let notice = session.isComposing ? session.notice : ""
         bar.showsLabel = spellings.isEmpty && !notice.isEmpty
-        spellingRow.show(spellings, selected: session.spellingIndex)
-        keys.setComposing(session.isComposing, choosingMark: session.offerSelection != nil)
+        keys.setComposing(session.isComposing, choosingMark: session.offerSelection != nil,
+                          spellings: spellings, spellingIndex: session.spellingIndex)
         let expanded = session.expanded && !session.items.isEmpty
         if expanded { grid.show(session.items) }
         if session.isComposing, savedTab != nil { savedTab = nil }
@@ -949,9 +936,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         let cardSize = showing
             ? card.systemLayoutSizeFitting(CGSize(width: view.bounds.width, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
             : 0
-        let rowSize = spellingSize
-        if spellingRowHeight.constant != rowSize { spellingRowHeight.constant = rowSize }
-        let height = Self.topMargin + keysHeight + barSize + cardSize + rowSize
+        let height = Self.topMargin + keysHeight + barSize + cardSize
         if heightConstraint?.constant != height { heightConstraint?.constant = height }
     }
 

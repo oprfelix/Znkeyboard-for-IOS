@@ -373,6 +373,11 @@ func markedTextChecks(_ args: [String]) {
     session.type("？"); field.endTurn()
     check("a mark goes after both words", field.text.hasPrefix("盐") && field.text.count == 3 && field.text.hasSuffix("？") && field.marked.isEmpty, field.text)
 
+    (field, session) = start("yanju")
+    pick("盐", field, session)
+    session.discardComposition(); field.endTurn()
+    check("重输 clears the letters, not the picked word", field.text == "盐" && field.marked.isEmpty && !session.isComposing, field.text + "|" + field.marked)
+
     // The 9-key keyboard shows the rest a few turns after the pick.
     field = LateField()
     field.writer.compose("yan ju"); field.endTurn()
