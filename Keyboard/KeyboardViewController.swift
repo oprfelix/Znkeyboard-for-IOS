@@ -18,6 +18,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var session: KeyboardSession?
     private var heightConstraint: NSLayoutConstraint?
     private var hasMarkedText = false
+    /// Committed in the place of marked text, not settled yet.
+    private var settling: String?
     private var engineRules = FuzzyRules.all
     private var expectedBefore: String?
     private let card = ReadingCardView()
@@ -31,7 +33,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var replacement: (original: String, wholeField: Bool, text: String)?
     private var request: Task<Void, Never>?
     private let client = AIClient()
-    private static let barHeight: CGFloat = 48
+    private static let barHeight: CGFloat = 43
     private static let spellingHeight: CGFloat = 30
     private static let multiTapWindow: CFTimeInterval = 0.8
     /// The field shows a few hundred characters before the caret; a long line takes more reads.
@@ -177,14 +179,16 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         keys.onKeyTime = { [weak self] ms in self?.noteKeyTime(ms) }
         keys.onDeliveryTime = { [weak self] ms in self?.noteDelivery(ms) }
         keys.onLetter = { [weak self] text, tap, sample in self?.typed(text, tap, sample) }
+        keys.onHeldDigit = { [weak self] digit in self?.replaceWithDigit(digit) }
         keys.typing = typing
         keys.onMoveCaret = { [weak self] steps in self?.moveCaret(steps) }
         keys.onBeginPointing = { [weak self] in self?.session?.beginPointing() ?? false }
         keys.onMovePointer = { [weak self] steps in self?.session?.movePointer(steps) }
         keys.onEndPointing = { [weak self] in self?.session?.endPointing() }
         keys.onChooseLayout = { [weak self] nine in self?.chooseLayout(nine) }
+        keys.onLayoutMenu = { UserDefaults.standard.set(Self.layoutHintLimit, forKey: Self.layoutHintKey) }
         typing.load()
-        keys.onGlobe = { [weak self] view, event in self?.handleInputModeList(from: view, with: event) }
+        keys.globeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         // A pick changes the field like a key does: noted, so the change is not taken for the
         // app's own and the 联想 that follow it are kept.
         bar.onPress = { [weak self] index in self?.candidatePress(at: index, trackField: true) }
@@ -209,7 +213,6 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         keys.haptics = haptics
         keys.playsSound = hasFullAccess && SharedSettings.keySoundEnabled
         keys.showsPopup = SharedSettings.keyPopupEnabled
-        keys.showsNumberRow = SharedSettings.numberRow
         keys.nineKey = SharedSettings.nineKey
         session?.nineKey = SharedSettings.nineKey
         typing.adaptiveEnabled = SharedSettings.adaptiveTouch
@@ -420,10 +423,17 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         typing.setLandscape(view.bounds.width > view.bounds.height * 1.5 && view.bounds.width > 500)
+        let screen = UIScreen.main.bounds.size
+        let onItsSide = traitCollection.userInterfaceIdiom == .phone && screen.width > screen.height
+        if keys.compact != onItsSide {
+            keys.compact = onItsSide
+            layoutCard()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        hintLayoutIfNew()
         view.window?.isMultipleTouchEnabled = true
         freeTouches()
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
@@ -458,6 +468,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     override func viewWillDisappear(_ animated: Bool) {
+        keys.hideLayoutHint()
+        settleMarkedText()
         super.viewWillDisappear(animated)
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
         diagnosticMemoryTimer?.invalidate()
@@ -634,6 +646,32 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         afterKey(session)
     }
 
+    private static let layoutHintLimit = 3
+    /// In the keyboard's own defaults: without full access it can't write the shared ones, and the
+    /// hint would never stop.
+    private static let layoutHintKey = "layoutHintsShown"
+
+    /// The first few times the keyboard opens, unless the layout menu has been used.
+    private func hintLayoutIfNew() {
+        let shown = UserDefaults.standard.integer(forKey: Self.layoutHintKey)
+        guard shown < Self.layoutHintLimit else { return }
+        UserDefaults.standard.set(shown + 1, forKey: Self.layoutHintKey)
+        keys.showLayoutHint()
+    }
+
+    /// A letter of the top row held down: it went in as the finger landed, so it is taken back and
+    /// its digit put in. A composition under way goes in first, as before any other mark.
+    private func replaceWithDigit(_ digit: Character) {
+        guard let session else { return }
+        session.beginInputTiming()
+        defer { session.endInputTiming() }
+        typing.learner.onBackspace()
+        session.backspace()
+        typing.learner.onCommitted(digit, nil)
+        session.typeLiteral(String(digit))
+        afterKey(session)
+    }
+
     /// The layout picked on the keyboard; the app shows it next time it opens.
     private func chooseLayout(_ nine: Bool) {
         SharedSettings.nineKey = nine
@@ -750,7 +788,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             expanded: expanded,
             selected: session.pointedItem ?? session.offerSelection,
             // Not over a punctuation offer or while picking a word to change.
-            translatable: !session.items.isEmpty && session.offerSelection == nil && !session.isChoosingWord
+            translatable: !session.items.isEmpty && session.offerSelection == nil && !session.isChoosingWord,
+            // Only ordinary candidates for the same letters keep the place the user swiped to.
+            context: session.isComposing && session.offerSelection == nil && !session.isChoosingWord ? session.composing : nil
         )
     }
 
@@ -1011,6 +1051,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     var textBeforeCaret: String? { textDocumentProxy.documentContextBeforeInput }
 
     func setMarkedText(_ text: String) {
+        settleMarkedText()
         if text.isEmpty {
             if hasMarkedText {
                 textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
@@ -1023,17 +1064,34 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
     }
 
+    /// Text that takes the place of marked text is settled only at the end of this turn of the run
+    /// loop, along with whatever is committed right after it. iOS settles it late: a mark inserted
+    /// by itself landed before the word (「ni」 then ？ gave ？你), and marked by itself replaced it.
     func commitText(_ text: String) {
-        if hasMarkedText {
-            textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
-            textDocumentProxy.unmarkText()
+        if let settling {
+            markForSettling(settling + text)
+        } else if hasMarkedText {
             hasMarkedText = false
+            markForSettling(text)
+            DispatchQueue.main.async { [weak self] in self?.settleMarkedText() }
         } else {
             textDocumentProxy.insertText(text)
         }
     }
 
+    private func markForSettling(_ text: String) {
+        settling = text
+        textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+    }
+
+    private func settleMarkedText() {
+        guard settling != nil else { return }
+        settling = nil
+        textDocumentProxy.unmarkText()
+    }
+
     func deleteBackward() {
+        settleMarkedText()
         textDocumentProxy.deleteBackward()
     }
 }

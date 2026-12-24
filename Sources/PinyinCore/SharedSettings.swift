@@ -177,11 +177,6 @@ public enum SharedSettings {
         defaults.set((defaults.stringArray(forKey: "aiConsent") ?? []) + [aiRecipient], forKey: "aiConsent")
     }
 
-    public static var numberRow: Bool {
-        get { flag("numberRow", default: false) }
-        set { defaults.set(newValue, forKey: "numberRow") }
-    }
-
     /// Set by the keyboard: it can only write here with full access, so this means it has it.
     public static var keyboardHasFullAccess: Bool {
         get { defaults.bool(forKey: "keyboardHasFullAccess") }

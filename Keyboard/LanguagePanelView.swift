@@ -8,7 +8,8 @@ final class LanguagePanelView: UIView {
 
     private let title = UILabel()
     private var buttons: [UIButton] = []
-    private static let columns = 4
+    /// A phone on its side has the width for more, and little height for rows.
+    private var columns: Int { bounds.width > 600 ? 7 : 4 }
     private static let inset: CGFloat = 8
     private static let gap: CGFloat = 6
     private static let titleHeight: CGFloat = 30
@@ -49,7 +50,7 @@ final class LanguagePanelView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let inset = Self.inset, gap = Self.gap, columns = Self.columns
+        let inset = Self.inset, gap = Self.gap, columns = columns
         title.frame = CGRect(x: inset + 4, y: 0, width: bounds.width - 2 * inset, height: Self.titleHeight)
         let rows = (buttons.count + columns - 1) / columns
         let width = (bounds.width - 2 * inset - CGFloat(columns - 1) * gap) / CGFloat(columns)

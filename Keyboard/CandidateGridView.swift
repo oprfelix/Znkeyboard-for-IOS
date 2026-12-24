@@ -21,10 +21,12 @@ final class CandidateGridView: CandidateScroller {
     private static let rowHeight: CGFloat = 46
     private static let inset: CGFloat = 8
     private static let cellPadding: CGFloat = 24
-    private static let font = UIFont.systemFont(ofSize: 20)
+    private static let font = UIFont.systemFont(ofSize: 21, weight: .medium)
 
     private var buttons: [UIButton] = []
     private var items: [String] = []
+    /// The width the cells were last laid out for; nil when they have to be laid out again.
+    private var placedWidth: CGFloat?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -37,20 +39,31 @@ final class CandidateGridView: CandidateScroller {
     required init?(coder: NSCoder) { fatalError("no storyboards") }
 
     func show(_ items: [String]) {
-        self.items = items
-        contentOffset = .zero
-        place()
+        let changed = items != self.items
+        // Opening it or new candidates start at the top; the same ones stay where they were.
+        if isHidden || changed { contentOffset = .zero }
+        if changed {
+            self.items = items
+            placedWidth = nil
+        }
+        placeIfNeeded()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        place()
+        placeIfNeeded()
+    }
+
+    /// Scrolling lays the view out on every frame; the cells only move for new items or a new width.
+    private func placeIfNeeded() {
+        if placedWidth != bounds.width { place() }
     }
 
     /// Fills each row, then stretches its cells to the full width.
     private func place() {
         let width = bounds.width - 2 * Self.inset
         guard width > 0 else { return }
+        placedWidth = bounds.width
         while buttons.count < items.count {
             let button = CandidateButton(type: .custom)
             button.tag = buttons.count

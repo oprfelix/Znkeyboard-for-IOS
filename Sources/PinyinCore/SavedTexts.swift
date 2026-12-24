@@ -11,7 +11,28 @@ public enum SavedTexts {
     private static let defaults = UserDefaults(suiteName: SharedSettings.appGroup) ?? .standard
 
     /// What a new user starts with; once the list is changed, it is theirs, even when empty.
-    public static let defaultPhrases = ["马上到！", "我在忙，晚点回复。"]
+    public static let defaultPhrases = [
+        "马上到！",
+        "我在忙，晚点回复。",
+        "好的，收到。",
+        "稍等一下，马上回你。",
+        "我在路上了，大概十分钟到。",
+        "不好意思，刚看到消息。",
+        "现在方便通话吗？",
+        "在开会，结束后联系你。",
+        "到了告诉我一声。",
+        "麻烦发一下定位。",
+        "谢谢，辛苦了！",
+        "没关系，不着急。",
+        "我确认一下再回复你。",
+        "没问题，就这么定了。",
+        "不好意思，路上堵车，会晚一点到。",
+        "快递放门口就好，谢谢。",
+        "请问多少钱？",
+        "有空一起吃饭！",
+        "路上注意安全。",
+        "早点休息，晚安。",
+    ]
 
     public static var phrases: [String] {
         get { defaults.stringArray(forKey: "phrases") ?? defaultPhrases }

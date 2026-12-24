@@ -199,7 +199,9 @@ public final class AIClient {
     }
 
     private func send(_ url: URL, system: String, text: String, provider: AIProvider, strict: Bool) async throws -> String {
-        var request = URLRequest(url: url, timeoutInterval: 120)
+        // The reply comes all at once, so a long text needs longer; a short one shouldn't keep
+        // the user waiting on a dead connection.
+        var request = URLRequest(url: url, timeoutInterval: min(90, 30 + Double(text.count) / 20))
         request.httpMethod = "POST"
         request.setValue("Bearer \(provider.apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

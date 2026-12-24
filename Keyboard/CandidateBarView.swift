@@ -3,6 +3,16 @@ import UIKit
 
 /// Buttons answer at once, yet a drag that starts on one still scrolls.
 class CandidateScroller: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        // In a keyboard extension a touch on a fully transparent spot never arrives, so a swipe
+        // that started between the words did nothing. Too faint to see, this makes it arrive.
+        backgroundColor = UIColor(white: 0.5, alpha: 0.01)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("no storyboards") }
+
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
 
     /// Where a finger came down, and when it left: the row's taps are settled on the first.
@@ -36,6 +46,46 @@ final class ToolIconButton: UIButton {
     }
 }
 
+/// A key-like tile at the end of the candidates. The tile is only what shows: the whole view, the
+/// bar's full height, takes the touch.
+final class CandidateBarButton: UIButton {
+    private let tile = UIView()
+    private let rightInset: CGFloat
+    private let centerY: CGFloat
+    private static let leftInset: CGFloat = 3
+    private static let tileHeight: CGFloat = 34
+
+    /// [centerY]: the tile's middle, from the top of the view.
+    init(rightInset: CGFloat, centerY: CGFloat) {
+        self.rightInset = rightInset
+        self.centerY = centerY
+        super.init(frame: .zero)
+        // Fully transparent spots get no touches in a keyboard extension, see CandidateScroller.
+        backgroundColor = UIColor(white: 0.5, alpha: 0.01)
+        tile.backgroundColor = KeyboardKeysView.letterKey
+        tile.layer.cornerRadius = 8
+        tile.layer.cornerCurve = .continuous
+        tile.isUserInteractionEnabled = false
+        addSubview(tile)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("no storyboards") }
+
+    override var isHighlighted: Bool {
+        didSet { tile.backgroundColor = isHighlighted ? KeyboardKeysView.pressedKey : KeyboardKeysView.letterKey }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        sendSubviewToBack(tile)
+        tile.frame = CGRect(x: Self.leftInset, y: centerY - Self.tileHeight / 2,
+                            width: max(0, bounds.width - Self.leftInset - rightInset), height: Self.tileHeight)
+        imageView?.center = tile.center
+        titleLabel?.center = tile.center
+    }
+}
+
 /// The pinyin above and a row of candidates, as on Android.
 final class CandidateBarView: UIView, UIScrollViewDelegate {
     var onPress: ((Int) -> ((Bool) -> Void)?)?
@@ -55,11 +105,11 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     private let label = UILabel()
     private let scroller = CandidateScroller()
     private let fix = UIButton(type: .system)
-    private let expand = UIButton(type: .system)
-    private let divider = UIView()
+    /// Its tile ends where the keys' last column does.
+    private let expand = CandidateBarButton(rightInset: 6, centerY: CandidateBarView.tileCenterY)
     private var fixWidth: NSLayoutConstraint!
     /// 文A beside the candidates, as on Android: translates what is being typed.
-    private let quickTranslate = ToolIconButton(type: .system)
+    private let quickTranslate = CandidateBarButton(rightInset: 3, centerY: CandidateBarView.tileCenterY)
     private var quickTranslateWidth: NSLayoutConstraint!
     /// The 文A beside the candidates: put the first one in, then translate.
     var onQuickTranslate: (() -> Void)?
@@ -70,6 +120,9 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     private var presentedTranslatable = false
     private var presentationGeneration: UInt64 = 0
     private var selectedItem: Int?
+    /// What the row was last shown for, and whether the user has swiped it since.
+    private var presentedContext: String?
+    private var userScrolled = false
     private var placed = 0
     private var rowEnd: CGFloat = 0
     private var placedSize = CGSize.zero
@@ -115,25 +168,28 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         scroller.onTouchCancel = scroller.onTouchUp
         fixWidth = fix.widthAnchor.constraint(equalToConstant: 0)
         fixWidth.isActive = true
-        // A plain 译 glyph in the blue used by the translate control.
-        quickTranslate.setImage(Self.yiGlyph(), for: .normal)
-        quickTranslate.tintColor = .systemBlue
-        quickTranslate.hitOutset = .zero
-        quickTranslate.backgroundColor = .clear
+        // The translate control's own icon and blue, on the same tile as the arrow beside it.
+        if let icon = UIImage(systemName: "translate", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)) {
+            quickTranslate.setImage(icon, for: .normal)
+            quickTranslate.tintColor = .systemBlue
+        } else {
+            // The symbol came with iOS 17.4; without it the button would be blank.
+            quickTranslate.setTitle("译", for: .normal)
+            quickTranslate.setTitleColor(.systemBlue, for: .normal)
+            quickTranslate.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
+        }
         quickTranslate.accessibilityLabel = "翻译"
         quickTranslate.addTarget(self, action: #selector(quickTranslateTapped), for: .touchUpInside)
         quickTranslate.translatesAutoresizingMaskIntoConstraints = false
         addSubview(quickTranslate)
         quickTranslateWidth = quickTranslate.widthAnchor.constraint(equalToConstant: 0)
         quickTranslateWidth.isActive = true
-        quickTranslate.heightAnchor.constraint(equalToConstant: 44).isActive = true
         fix.titleLabel?.font = .systemFont(ofSize: 15)
         fix.setTitleColor(.label, for: .normal)
         fix.addTarget(self, action: #selector(fixTapped), for: .touchUpInside)
         expand.tintColor = .label
         expand.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
-        divider.backgroundColor = .separator
-        for item in [label, scroller, fix, divider, expand] as [UIView] {
+        for item in [label, scroller, fix, expand] as [UIView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             addSubview(item)
         }
@@ -179,6 +235,9 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         tools.spacing = 8
         tools.alignment = .center
         tools.isHidden = true
+        // Fully transparent spots get no touches in a keyboard extension, see CandidateScroller:
+        // without this only the lines of an icon answered.
+        tools.backgroundColor = UIColor(white: 0.5, alpha: 0.01)
         tools.translatesAutoresizingMaskIntoConstraints = false
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -207,7 +266,8 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
             tools.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             // The whole bar's height, so the icons' wider hit areas are inside the stack too.
-            tools.topAnchor.constraint(equalTo: topAnchor),
+            // It starts a little above the bar so its middle is level with the candidates'.
+            tools.topAnchor.constraint(equalTo: topAnchor, constant: -3),
             tools.bottomAnchor.constraint(equalTo: bottomAnchor),
             translatePill.heightAnchor.constraint(equalToConstant: 34),
             translate.leadingAnchor.constraint(equalTo: translatePill.leadingAnchor),
@@ -226,23 +286,19 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         NSLayoutConstraint.activate([
             label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            label.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -8),
+            label.trailingAnchor.constraint(equalTo: expand.leadingAnchor, constant: -8),
             scroller.topAnchor.constraint(equalTo: label.bottomAnchor),
             scroller.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             scroller.bottomAnchor.constraint(equalTo: bottomAnchor),
             expand.trailingAnchor.constraint(equalTo: trailingAnchor),
-            expand.centerYAnchor.constraint(equalTo: centerYAnchor),
-            expand.widthAnchor.constraint(equalToConstant: 44),
-            expand.heightAnchor.constraint(equalTo: heightAnchor),
-            divider.trailingAnchor.constraint(equalTo: expand.leadingAnchor),
-            divider.centerYAnchor.constraint(equalTo: centerYAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
-            divider.heightAnchor.constraint(equalToConstant: 26),
-            quickTranslate.trailingAnchor.constraint(equalTo: divider.leadingAnchor),
-            quickTranslate.centerYAnchor.constraint(equalTo: scroller.centerYAnchor),
-            quickTranslate.heightAnchor.constraint(equalToConstant: 44),
+            expand.topAnchor.constraint(equalTo: topAnchor),
+            expand.bottomAnchor.constraint(equalTo: bottomAnchor),
+            expand.widthAnchor.constraint(equalToConstant: 50),
+            quickTranslate.trailingAnchor.constraint(equalTo: expand.leadingAnchor),
+            quickTranslate.topAnchor.constraint(equalTo: topAnchor),
+            quickTranslate.bottomAnchor.constraint(equalTo: bottomAnchor),
             fix.trailingAnchor.constraint(equalTo: quickTranslate.leadingAnchor, constant: -2),
-            fix.centerYAnchor.constraint(equalTo: scroller.centerYAnchor),
+            fix.centerYAnchor.constraint(equalTo: scroller.centerYAnchor, constant: -Self.lift),
             scroller.trailingAnchor.constraint(equalTo: fix.leadingAnchor, constant: -4),
         ])
     }
@@ -250,8 +306,10 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("no storyboards") }
 
-    /// [translatable]: the 文A shows beside the candidates.
-    func show(label text: String, items: [String], fixTitle: String?, expanded: Bool, selected: Int? = nil, translatable: Bool = false) {
+    /// [translatable]: the 文A shows beside the candidates. [context]: what the items are for;
+    /// while it stays the same, a reordering leaves the row where the user swiped it.
+    func show(label text: String, items: [String], fixTitle: String?, expanded: Bool, selected: Int? = nil, translatable: Bool = false,
+              context: String? = nil) {
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
         let diagnosticStart = onDiagnosticRefresh == nil ? 0.0 : ProcessInfo.processInfo.systemUptime
         defer {
@@ -260,6 +318,8 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
             }
         }
 #endif
+        if context == nil || context != presentedContext { userScrolled = false }
+        presentedContext = context
         selectedItem = selected
         let geometryChanged = self.items != items || presentedFixTitle != fixTitle || presentedTranslatable != translatable
         if geometryChanged {
@@ -268,7 +328,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         }
         presentedFixTitle = fixTitle
         presentedTranslatable = translatable
-        let translateWidth: CGFloat = translatable ? 44 : 0
+        let translateWidth: CGFloat = translatable ? 47 : 0
         if quickTranslateWidth.constant != translateWidth { quickTranslateWidth.constant = translateWidth }
         quickTranslate.isHidden = !translatable
         tools.isHidden = true
@@ -310,11 +370,11 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
 
     private func setExpand(hidden: Bool, up: Bool) {
         expand.isHidden = hidden
-        divider.isHidden = hidden
         guard expandShownUp != up else { return }
         expandShownUp = up
-        let symbol = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+        let symbol = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
         expand.setImage(UIImage(systemName: up ? "chevron.up" : "chevron.down", withConfiguration: symbol), for: .normal)
+        expand.accessibilityLabel = up ? "收起候选词" : "展开候选词"
     }
 
     override func layoutSubviews() {
@@ -335,8 +395,14 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         placedSize = scroller.bounds.size
         placed = 0
         rowEnd = 0
-        placeMore(upTo: placedSize.width * Self.screensAhead)
+        let kept = userScrolled ? max(0, scroller.contentOffset.x) : nil
+        placeMore(upTo: (kept ?? 0) + placedSize.width * Self.screensAhead)
         for index in placed..<max(placed, buttons.count) { buttons[index].isHidden = true }
+        if let kept {
+            let end = max(0, scroller.contentSize.width - placedSize.width)
+            if scroller.contentOffset.x > end { scroller.setContentOffset(CGPoint(x: min(kept, end), y: 0), animated: false) }
+            return
+        }
         // A sentence wider than the row shows its end: that is where the typing is.
         let first = placed > 0 ? buttons[0].frame.maxX : 0
         let offset = first > placedSize.width ? first - placedSize.width : 0
@@ -345,18 +411,19 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
 
     private func placeMore(upTo end: CGFloat) {
         let limit = min(items.count, Self.maxShown)
+        // The hint line, when it shows, needs the room above.
+        let lift = showsLabel ? 0 : Self.lift
         while placed < limit, rowEnd < end {
             let button = button(at: placed)
             let text = items[placed]
             let font = placed == 0 ? Self.firstFont : Self.itemFont
-            let measurementFont = placed == 0 ? Self.firstFont : Self.itemMeasurementFont
             if button.title(for: .normal) != text { button.setTitle(text, for: .normal) }
             if button.titleLabel?.font !== font { button.titleLabel?.font = font }
             // At least a finger wide: a single character is no smaller a target than a key.
-            let width = max(ceil((text as NSString).size(withAttributes: [.font: measurementFont]).width) + Self.itemPadding, Self.minItemWidth)
+            let width = max(ceil((text as NSString).size(withAttributes: [.font: font]).width) + Self.itemPadding, Self.minItemWidth)
             let selected = placed == selectedItem
             let inset = selected ? Self.selectedInset : 0
-            button.frame = CGRect(x: rowEnd, y: inset, width: width, height: placedSize.height - 2 * inset)
+            button.frame = CGRect(x: rowEnd, y: inset - lift, width: width, height: placedSize.height - 2 * inset)
             button.backgroundColor = selected ? KeyboardKeysView.letterKey : .clear
             button.isHidden = false
             rowEnd += width + 2
@@ -397,15 +464,20 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         fix.isHidden = true
         setExpand(hidden: true, up: false)
         cancelCandidateInteraction()
+        presentedContext = nil
+        userScrolled = false
         tools.isHidden = false
         quickTranslate.isHidden = true
-        languageChip.setTitle(languageName, for: .normal)
+        // Its first character is enough, no two languages share one; the list has the full names.
+        languageChip.setTitle(String(languageName.prefix(1)), for: .normal)
         languageChip.setImage(UIImage(systemName: choosingLanguage ? "chevron.up" : "chevron.down",
                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)), for: .normal)
         translatePill.isHidden = offering
         translate.setTitle(selection ? "翻译选中" : "翻译", for: .normal)
         // Grey with nothing to translate; a tap still says why.
-        translate.alpha = hasText ? 1 : 0.4
+        let color: UIColor = hasText ? .systemBlue : .secondaryLabel
+        translate.tintColor = color
+        translate.setTitleColor(color, for: .normal)
         translate.accessibilityLabel = (selection ? "翻译选中的文字成" : "翻译成") + languageName
         languageChip.accessibilityLabel = "更换翻译语言，当前\(languageName)"
         offer.isHidden = !offering
@@ -443,24 +515,9 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     /// The chip's width for the longest language name, chevron and padding included.
     private static let chipWidth: CGFloat = {
         let font = UIFont.systemFont(ofSize: 14)
-        let widest = TranslateLanguage.all.map { ($0.chineseName as NSString).size(withAttributes: [.font: font]).width }.max() ?? 56
+        let widest = TranslateLanguage.all.map { (String($0.chineseName.prefix(1)) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 14
         return ceil(widest) + 10 + 12 + 13
     }()
-
-    /// 「译」 in a thin rounded square, drawn as a template so it takes the label colour.
-    static func yiGlyph() -> UIImage {
-        let size = CGSize(width: 22, height: 22)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            let box = UIBezierPath(roundedRect: CGRect(x: 1, y: 1, width: 20, height: 20), cornerRadius: 5)
-            box.lineWidth = 1.3
-            UIColor.black.setStroke()
-            box.stroke()
-            let text = "译" as NSString
-            let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 13, weight: .regular), .foregroundColor: UIColor.black]
-            let t = text.size(withAttributes: attrs)
-            text.draw(at: CGPoint(x: (size.width - t.width) / 2, y: (size.height - t.height) / 2), withAttributes: attrs)
-        }.withRenderingMode(.alwaysTemplate)
-    }
 
     static let clipboardSymbol = "doc.on.clipboard"
     static let phrasesSymbol = "text.bubble"
@@ -563,6 +620,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        userScrolled = true
         if finishScroll == nil { finishScroll = onScrollStart?() }
         finishPress(picked: false)
         releaseItem()
@@ -582,13 +640,18 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     @objc private func expandTapped() { onExpand?() }
 
     private static let maxShown = 40
-    private static let selectedInset: CGFloat = 7
+    private static let selectedInset: CGFloat = 5
     private static let screensAhead: CGFloat = 2
     private static let itemPadding: CGFloat = 24
     private static let minItemWidth: CGFloat = 52
-    private static let itemFont = UIFont.systemFont(ofSize: 19)
-    private static let itemMeasurementFont = UIFont.systemFont(ofSize: 20)
-    private static let firstFont = UIFont.systemFont(ofSize: 20, weight: .semibold)
+    private static let itemFont = UIFont.systemFont(ofSize: 21, weight: .medium)
+    private static let firstFont = UIFont.systemFont(ofSize: 22, weight: .semibold)
+    /// The system leaves a margin of its own above the keyboard, so the row sits this much over
+    /// the bar's middle to even out the space around it. Touches still use the bar's full height.
+    private static let lift: CGFloat = 2.5
+    /// The middle of the words, the tiles and the tools, from the top of the 43-high bar: the
+    /// row starts 2 down and is 41 high.
+    private static let tileCenterY: CGFloat = 22.5 - lift
 }
 
 /// 翻译 as the top layer of the translate pill: a fill whose right edge slants like "/", with a

@@ -25,13 +25,16 @@ final class KeyboardKeysView: UIView {
         var action: Action = .key(.space)
         var icon: UIImageView?
         var corner: UILabel?
+        var cornerAtTop = false
 
         override func layoutSubviews() {
             super.layoutSubviews()
             icon?.center = CGPoint(x: bounds.midX, y: bounds.midY)
             if let corner {
                 corner.sizeToFit()
-                corner.frame.origin = CGPoint(x: bounds.maxX - corner.bounds.width - 8, y: bounds.maxY - corner.bounds.height - 4)
+                corner.frame.origin = cornerAtTop
+                    ? CGPoint(x: bounds.maxX - corner.bounds.width - 4, y: 2)
+                    : CGPoint(x: bounds.maxX - corner.bounds.width - 8, y: bounds.maxY - corner.bounds.height - 4)
             }
         }
 
@@ -53,21 +56,24 @@ final class KeyboardKeysView: UIView {
 
     private typealias Press = (touch: UITouch, cell: KeyCell, diagnosticID: UInt64?, beganAt: TimeInterval)
 
-    // A row of letters measures what the system keyboard's does; the number row is shorter.
-    private static let rowHeight: CGFloat = 54
-    private static let numberRowHeight: CGFloat = 44
-    private static let rowGap: CGFloat = 11
+    // A row of letters is a little taller than the system keyboard's 54, with narrower gaps, for
+    // bigger keys.
+    // On its side a phone has little height, so every row is lower there.
+    private var rowPitch: CGFloat { compact ? 40 : 58 }
+    private var rowGap: CGFloat { compact ? 6 : 9 }
     private static let hitOverhang: CGFloat = 4
     private static let fastDisplaySeconds: CFTimeInterval = 3
     /// After typing stops the display is held at 60 Hz for this long before it is let go.
     private static let steadyDisplaySeconds: CFTimeInterval = 60
     private static let topInset: CGFloat = 4
     private static let bottomInset: CGFloat = 2
-    private static let gap: CGFloat = 6
-    private static let sideMargin: CGFloat = 6.5
+    private static let gap: CGFloat = 5
+    private static let sideMargin: CGFloat = 4
     private static let cornerRadius: CGFloat = 9
     private static let caretHold: TimeInterval = 0.35
     private static let layoutHold: TimeInterval = 0.45
+    /// Longer than a slow press of a letter, which must stay a letter.
+    private static let digitHold: TimeInterval = 0.5
     private static let deleteLineSlide: CGFloat = 30
     private static let caretStep: CGFloat = 9
     /// A word per this much sliding: words are fewer than characters, and each is a step to feel.
@@ -101,11 +107,14 @@ final class KeyboardKeysView: UIView {
     #endif
     /// How long the system held each touch before the keyboard got it, in milliseconds.
     var onDeliveryTime: ((Double) -> Void)?
-    var onGlobe: ((UIView, UIEvent) -> Void)?
+    /// Over the globe key: iOS follows its touches itself, a tap for the next keyboard and a hold
+    /// for the list of them.
+    let globeButton = UIButton(type: .custom)
     /// Haptics need full access; without it the generator does nothing.
     var haptics: UIImpactFeedbackGenerator?
     var showsGlobe = true { didSet { if showsGlobe != oldValue { rebuild() } } }
-    var showsNumberRow = false { didSet { if showsNumberRow != oldValue { rebuild() } } }
+    /// A phone on its side.
+    var compact = false { didSet { if compact != oldValue { rebuild() } } }
     var showsPopup = true
     /// Chinese is typed on the 9-key layout.
     var nineKey = false {
@@ -132,7 +141,7 @@ final class KeyboardKeysView: UIView {
     var playsSound = false
     /// How many rows of keys there are now.
     var preferredHeight: CGFloat {
-        4 * Self.rowHeight + (showsNumberRow ? Self.numberRowHeight : 0) + Self.topInset + Self.bottomInset - Self.rowGap
+        4 * rowPitch + Self.topInset + Self.bottomInset - rowGap
     }
 
     private let popup = UILabel()
@@ -165,6 +174,13 @@ final class KeyboardKeysView: UIView {
     private var layoutTouch: UITouch?
     private var layoutTimer: Timer?
     private let layoutMenu = UIStackView()
+    private var digitTimer: Timer?
+    /// The letter just typed is being held: put this digit in its place.
+    var onHeldDigit: ((Character) -> Void)?
+    /// Tells a new user that holding the language key changes the layout.
+    private var layoutHint: LayoutHintView?
+    /// The menu of layouts opened: the user knows of it now.
+    var onLayoutMenu: (() -> Void)?
     private var layoutChoice: Bool?
     private var movingCaret = false
     private var pointingWords = false
@@ -215,12 +231,19 @@ final class KeyboardKeysView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
+        // In a keyboard extension a touch on a fully clear area never arrives, so the gaps between
+        // the keys were dead; this can't be seen.
+        backgroundColor = UIColor(white: 0.5, alpha: 0.01)
         popup.textAlignment = .center
         popup.font = .systemFont(ofSize: 30)
         popup.layer.cornerRadius = 8
         popup.layer.masksToBounds = true
         popup.isHidden = true
         addSubview(popup)
+        globeButton.accessibilityLabel = "切换键盘"
+        globeButton.addTarget(self, action: #selector(globeDown), for: .touchDown)
+        globeButton.addTarget(self, action: #selector(globeUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        addSubview(globeButton)
         rebuild()
     }
 
@@ -296,7 +319,7 @@ final class KeyboardKeysView: UIView {
         if symbols {
             layout = symbolRows()
         } else {
-            layout = showsNumberRow ? ["1234567890".map { (String($0), .key(.text(String($0))), 1) }] : []
+            layout = []
             layout += [
                 letters("qwertyuiop"),
                 letters("asdfghjkl"),
@@ -322,6 +345,15 @@ final class KeyboardKeysView: UIView {
                     corner.textColor = .secondaryLabel
                     cell.addSubview(corner)
                     cell.corner = corner
+                }
+                if let digit = heldDigit(of: cell) {
+                    let corner = UILabel()
+                    corner.text = String(digit)
+                    corner.font = .systemFont(ofSize: 10, weight: .medium)
+                    corner.textColor = .secondaryLabel
+                    cell.addSubview(corner)
+                    cell.corner = corner
+                    cell.cornerAtTop = true
                 }
                 return (cell, weight)
             }
@@ -487,11 +519,16 @@ final class KeyboardKeysView: UIView {
         case .key(.digit), .key(.letters): return .systemFont(ofSize: 17)
         default: return .systemFont(ofSize: showsGrid ? 16 : 18)
         }
-        return .systemFont(ofSize: symbols ? 23 : 25)
+        if symbols { return .systemFont(ofSize: compact ? 21 : 23) }
+        return .systemFont(ofSize: compact ? 23 : 27)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        defer {
+            placeGlobeButton()
+            placeLayoutHint()
+        }
         if showsGrid {
             placeGrid()
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
@@ -499,16 +536,12 @@ final class KeyboardKeysView: UIView {
 #endif
             return
         }
-        // Only the letter keyboard has the fifth row; the others share its full height.
-        let numberRow = rows.count == 5 ? Self.numberRowHeight : 0
-        let fullRows = CGFloat(max(rows.count - (numberRow > 0 ? 1 : 0), 1))
-        let rowHeight = (bounds.height - Self.topInset - Self.bottomInset + Self.rowGap - numberRow) / fullRows
+        let rowHeight = (bounds.height - Self.topInset - Self.bottomInset + rowGap) / CGFloat(max(rows.count, 1))
         var y = Self.topInset
         let unit = (bounds.width - 2 * Self.sideMargin - 9 * Self.gap) / 10
         for (r, row) in rows.enumerated() {
-            let height = r == 0 && numberRow > 0 ? numberRow : rowHeight
-            place(row, y: y, height: height - Self.rowGap, unit: unit, isBottom: r == rows.count - 1)
-            y += height
+            place(row, y: y, height: rowHeight - rowGap, unit: unit, isBottom: r == rows.count - 1)
+            y += rowHeight
         }
         updateGeometry(pitchX: unit + Self.gap, pitchY: rowHeight)
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
@@ -548,7 +581,7 @@ final class KeyboardKeysView: UIView {
         }
     }
 
-    /// Only a letter key, so the digits of the number row and "space" don't count.
+    /// Only a letter key, so symbols and "space" don't count.
     private static func letterIndex(_ cell: KeyCell) -> Int? {
         guard case .key(.text) = cell.action, let scalar = cell.text?.lowercased().utf8.first,
               cell.text?.count == 1, scalar >= 97, scalar <= 122 else { return nil }
@@ -699,6 +732,33 @@ final class KeyboardKeysView: UIView {
         type(press.cell, nil, nil, diagnosticID: press.diagnosticID)
     }
 
+    // MARK: Holding a letter of the top row types its digit
+
+    /// 1 to 0 for q to p; nil for any other key.
+    private func heldDigit(of cell: KeyCell) -> Character? {
+        guard !symbols, !showsGrid, case let .key(.text(text)) = cell.action,
+              let at = Array("qwertyuiop").firstIndex(where: { String($0) == text.lowercased() }) else { return nil }
+        return Array("1234567890")[at]
+    }
+
+    private func beginDigitHold(_ cell: KeyCell) {
+        guard let digit = heldDigit(of: cell) else { return }
+        digitTimer = Timer.scheduledTimer(withTimeInterval: Self.digitHold, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.digitTimer = nil
+            self.haptics?.impactOccurred()
+            self.haptics?.prepare()
+            if !self.popup.isHidden { self.popup.text = String(digit) }
+            self.onHeldDigit?(digit)
+        }
+    }
+
+    /// Another key, or the finger lifting: the letter stays.
+    private func endDigitHold() {
+        digitTimer?.invalidate()
+        digitTimer = nil
+    }
+
     // MARK: Holding the language key picks the layout
 
     private func beginLanguageHold(_ touch: UITouch, _ cell: KeyCell) {
@@ -711,6 +771,7 @@ final class KeyboardKeysView: UIView {
 
     private func showLayoutMenu(over cell: KeyCell, _ touch: UITouch) {
         guard layoutTouch === touch else { return }
+        onLayoutMenu?()
         haptics?.impactOccurred()
         haptics?.prepare()
         layoutMenu.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -725,7 +786,8 @@ final class KeyboardKeysView: UIView {
         layoutMenu.layer.shadowOpacity = 0.25
         layoutMenu.layer.shadowRadius = 6
         layoutMenu.layer.shadowOffset = CGSize(width: 0, height: 2)
-        for title in ["全键盘", "九宫格"] {
+        // The other layout comes first, under the finger: holding and letting go changes to it.
+        for title in nineKey ? ["全键盘", "九宫格"] : ["九宫格", "全键盘"] {
             let label = UILabel()
             label.text = title
             label.textAlignment = .center
@@ -747,15 +809,71 @@ final class KeyboardKeysView: UIView {
     private func moveLayoutChoice(_ touch: UITouch) {
         guard !layoutMenu.isHidden, layoutMenu.superview != nil else { return }
         let x = touch.location(in: self).x
-        let choice = x >= layoutMenu.frame.midX
+        let first = x < layoutMenu.frame.midX
+        let choice = first != nineKey
         guard layoutChoice != choice || layoutChoice == nil else { return }
         layoutChoice = choice
         for (index, view) in layoutMenu.arrangedSubviews.enumerated() {
             guard let label = view as? UILabel else { continue }
-            let picked = (index == 1) == choice
+            let picked = (index == 0) == first
             label.backgroundColor = picked ? .systemBlue : .clear
             label.textColor = picked ? .white : .label
         }
+    }
+
+    /// Shows the hint over the language key until the next touch, or for a few seconds.
+    func showLayoutHint() {
+        hideLayoutHint()
+        let hint = LayoutHintView(text: nineKey ? "长按切换全键盘" : "长按切换九宫格")
+        layoutHint = hint
+        addSubview(hint)
+        placeLayoutHint()
+        UIAccessibility.post(notification: .announcement, argument: hint.text)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak hint] in
+            guard let self, let hint, self.layoutHint === hint else { return }
+            self.hideLayoutHint()
+        }
+    }
+
+    func hideLayoutHint() {
+        layoutHint?.removeFromSuperview()
+        layoutHint = nil
+    }
+
+    private func placeGlobeButton() {
+        guard let cell = globeCell else {
+            globeButton.isHidden = true
+            return
+        }
+        globeButton.isHidden = false
+        globeButton.frame = cell.frame
+        bringSubviewToFront(globeButton)
+    }
+
+    private var globeCell: KeyCell? {
+        cells.first { if case .globe = $0.action { return true } else { return false } }
+    }
+
+    @objc private func globeDown() {
+        hideLayoutHint()
+        flushSpace()
+        haptics?.impactOccurred()
+        if let globeCell { setPressed(globeCell, true) }
+    }
+
+    @objc private func globeUp() {
+        if let globeCell { setPressed(globeCell, false) }
+    }
+
+    private func placeLayoutHint() {
+        guard let hint = layoutHint else { return }
+        guard let cell = cells.first(where: { if case .key(.language) = $0.action { return true } else { return false } }) else {
+            hint.isHidden = true
+            return
+        }
+        hint.isHidden = false
+        hint.point(at: cell.frame, within: bounds)
+        bringSubviewToFront(hint)
     }
 
     /// The layout picked, or nil when the key was only tapped.
@@ -812,6 +930,8 @@ final class KeyboardKeysView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        hideLayoutHint()
+        endDigitHold()
         // UITouch.timestamp is seconds since system startup; use that same monotonic clock here.
         let began = ProcessInfo.processInfo.systemUptime
         defer {
@@ -897,6 +1017,8 @@ final class KeyboardKeysView: UIView {
                 beginSpace(touch)
             } else if cell.isLetterOrSpace {
                 type(cell, tap, sample, diagnosticID: diagnosticID)
+                endDigitHold()
+                beginDigitHold(cell)
             }
             if case .key(.backspace) = cell.action {
                 deleteTouch = touch
@@ -1016,7 +1138,7 @@ final class KeyboardKeysView: UIView {
             moreSymbols.toggle()
             rebuild()
         case .globe:
-            if let event { onGlobe?(cell, event) }
+            // Only a touch beside the key comes here; one on it goes to globeButton.
             onKey?(.nextKeyboard)
         }
     }
@@ -1063,6 +1185,7 @@ final class KeyboardKeysView: UIView {
     }
 
     private func finish(_ touches: Set<UITouch>, _ event: UIEvent?) {
+        endDigitHold()
         let done = presses.filter { touches.contains($0.touch) }
         presses.removeAll { touches.contains($0.touch) }
         done.forEach { release($0, event) }
@@ -1388,3 +1511,40 @@ final class Stage3Timing {
     }
 }
 #endif
+
+/// A blue bubble with a tail pointing down at a key. Touches go through it to the keys.
+private final class LayoutHintView: UIView {
+    private let label = UILabel()
+    private let bubble = UIView()
+    private let tail = UIView()
+    var text: String? { label.text }
+
+    init(text: String) {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        label.text = text
+        label.font = .systemFont(ofSize: 15, weight: .medium)
+        label.textColor = .white
+        label.textAlignment = .center
+        tail.backgroundColor = .systemBlue
+        bubble.backgroundColor = .systemBlue
+        bubble.layer.cornerRadius = 9
+        addSubview(tail)
+        addSubview(bubble)
+        bubble.addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("no storyboards") }
+
+    func point(at key: CGRect, within bounds: CGRect) {
+        let width = ceil(label.intrinsicContentSize.width) + 24, height: CGFloat = 34
+        let x = min(max(key.midX - width / 2, 6), bounds.width - width - 6)
+        frame = CGRect(x: x, y: key.minY - height - 8, width: width, height: height)
+        bubble.frame = self.bounds
+        label.frame = bubble.bounds
+        tail.transform = .identity
+        tail.frame = CGRect(x: key.midX - x - 6, y: height - 8, width: 12, height: 12)
+        tail.transform = CGAffineTransform(rotationAngle: .pi / 4)
+    }
+}

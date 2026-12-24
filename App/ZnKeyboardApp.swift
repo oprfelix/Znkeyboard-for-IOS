@@ -114,7 +114,6 @@ final class Store: ObservableObject {
     @Published var keyPopup = SharedSettings.keyPopupEnabled { didSet { SharedSettings.keyPopupEnabled = keyPopup } }
     @Published var autoCapitalize = SharedSettings.autoCapitalize { didSet { SharedSettings.autoCapitalize = autoCapitalize } }
     @Published var doubleSpace = SharedSettings.doubleSpacePeriod { didSet { SharedSettings.doubleSpacePeriod = doubleSpace } }
-    @Published var numberRow = SharedSettings.numberRow { didSet { SharedSettings.numberRow = numberRow } }
     @Published var nineKey = SharedSettings.nineKey { didSet { SharedSettings.nineKey = nineKey } }
     @Published var adaptiveTouch = SharedSettings.adaptiveTouch { didSet { SharedSettings.adaptiveTouch = adaptiveTouch } }
     @Published var aiRerank = SharedSettings.aiRerank { didSet { SharedSettings.aiRerank = aiRerank } }
@@ -569,6 +568,8 @@ struct KeyboardPage: View {
                     .listRowBackground(Color.clear)
                 } header: {
                     Text("布局")
+                } footer: {
+                    Text("打字时长按键盘上的「中」（九宫格里是「英」），也可以切换。")
                 }
                 Section {
                     NavigationLink {
@@ -590,7 +591,6 @@ struct KeyboardPage: View {
                         }
                     }
                     Toggle(isOn: $store.aiRerank) { Label("AI 整句排序（实验）", systemImage: "sparkles").labelStyle(.tile) }
-                    Toggle(isOn: $store.numberRow) { Label("数字行", systemImage: "number").labelStyle(.tile) }
                     Toggle(isOn: $store.autoCapitalize) { Label("英文句首大写", systemImage: "shift.fill").labelStyle(.tile) }
                     Toggle(isOn: $store.doubleSpace) { Label("双击空格输入句号", systemImage: "space").labelStyle(.tile) }
                 } header: {
