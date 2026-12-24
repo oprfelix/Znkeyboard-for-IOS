@@ -1,8 +1,9 @@
 // ZnKeyboard's iOS app icon, from the Android launcher icon's artwork: a blue card with a sparkle popping up from a pale keyboard,
 // like a key preview. The blue gradient and sparkle match the macOS and Windows apps' icon; the
-// keyboard marks this one as the input method.
+// keyboard marks this one as the input method. The same artwork in charcoal and in ivory makes the
+// two icons the user can choose instead.
 //
-// Usage: copy to main.swift, build with swiftc, and run with the path of AppIcon-1024.png
+// Usage: copy to main.swift, build with swiftc, and run with the path of Assets.xcassets
 import AppKit
 
 func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> NSColor {
@@ -79,6 +80,54 @@ func drawColor() {
     sparkles().forEach { $0.fill() }
 }
 
+func hex(_ value: Int, _ alpha: CGFloat = 1) -> NSColor {
+    rgb(CGFloat(value >> 16 & 255), CGFloat(value >> 8 & 255), CGFloat(value & 255), alpha)
+}
+
+/// The colours of an alternate icon; each pair runs from top to bottom.
+struct Finish {
+    let page: (Int, Int), base: (Int, Int), card: (Int, Int)
+    let baseEdge: NSColor, cardEdge: NSColor
+    let keys: Int, sparkle: Int
+    let baseShadow: CGFloat, cardShadow: CGFloat
+}
+
+let charcoal = Finish(page: (0x2A2A2D, 0x121213), base: (0x45433F, 0x323130), card: (0xEAD5AE, 0xC09A62),
+                      baseEdge: hex(0xD0B183, 0.28), cardEdge: hex(0xFFF3DA, 0.55),
+                      keys: 0xA98D62, sparkle: 0x1C1C1E, baseShadow: 0.45, cardShadow: 0.5)
+let ivory = Finish(page: (0xFBF9F5, 0xEFEBE3), base: (0xF3EADA, 0xE0D2B8), card: (0x3A3A3D, 0x161617),
+                   baseEdge: hex(0xFFFFFF, 0.8), cardEdge: hex(0xE8D3AB, 0.35),
+                   keys: 0xB89A68, sparkle: 0xE8D3AB, baseShadow: 0.14, cardShadow: 0.3)
+
+func draw(_ finish: Finish) {
+    func fill(_ path: NSBezierPath, _ colors: (Int, Int)) {
+        NSGradient(starting: hex(colors.0), ending: hex(colors.1))!.draw(in: path, angle: 90)
+    }
+    func panel(_ path: NSBezierPath, _ colors: (Int, Int), edge: NSColor, shadow alpha: CGFloat) {
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(alpha)
+        shadow.shadowBlurRadius = 36
+        shadow.shadowOffset = NSSize(width: 0, height: -14)
+        shadow.set()
+        hex(colors.1).setFill()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        fill(path, colors)
+        edge.setStroke()
+        path.lineWidth = 6
+        path.stroke()
+    }
+    // Past the canvas on every side, because the artwork is drawn scaled down.
+    fill(NSBezierPath(rect: NSRect(x: -200, y: -200, width: 1424, height: 1424)), finish.page)
+    panel(rounded(baseRect, 80), finish.base, edge: finish.baseEdge, shadow: finish.baseShadow)
+    hex(finish.keys).setFill()
+    keyPaths().forEach { $0.fill() }
+    panel(rounded(cardRect, 76), finish.card, edge: finish.cardEdge, shadow: finish.cardShadow)
+    hex(finish.sparkle).setFill()
+    sparkles().forEach { $0.fill() }
+}
+
 /// One colour with transparency, for themed icons: the keyboard half strength with its keys cut
 /// out, a clear gap around the card, and the sparkles cut out of the card.
 func drawMonochrome() {
@@ -117,9 +166,21 @@ func png(pixels: Int, scale: CGFloat, _ draw: () -> Void) -> Data {
 }
 
 // iOS rounds the corners itself and wants no transparency, so the artwork sits on opaque white.
-let artwork = NSBitmapImageRep(data: png(pixels: 1024, scale: 0.86, drawColor))!.cgImage!
-let canvas = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-canvas.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-canvas.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
-canvas.draw(artwork, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-try! NSBitmapImageRep(cgImage: canvas.makeImage()!).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+func write(_ name: String, _ draw: () -> Void) {
+    let artwork = NSBitmapImageRep(data: png(pixels: 1024, scale: 0.86, draw))!.cgImage!
+    let canvas = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    canvas.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    canvas.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    canvas.draw(artwork, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    let assets = URL(fileURLWithPath: CommandLine.arguments[1]), icon = canvas.makeImage()!
+    try! NSBitmapImageRep(cgImage: icon).representation(using: .png, properties: [:])!.write(to: assets.appendingPathComponent("\(name).appiconset/\(name)-1024.png"))
+    // An app cannot load its alternate icons as images, so the settings page shows this copy: 96 points at 3x.
+    let small = CGContext(data: nil, width: 288, height: 288, bitsPerComponent: 8, bytesPerRow: 0, space: canvas.colorSpace!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    small.interpolationQuality = .high
+    small.draw(icon, in: CGRect(x: 0, y: 0, width: 288, height: 288))
+    try! NSBitmapImageRep(cgImage: small.makeImage()!).representation(using: .png, properties: [:])!.write(to: assets.appendingPathComponent("\(name)Preview.imageset/\(name)Preview.png"))
+}
+
+write("AppIcon", drawColor)
+write("AppIconCharcoal") { draw(charcoal) }
+write("AppIconIvory") { draw(ivory) }

@@ -2,7 +2,7 @@ import PinyinCore
 import SwiftUI
 
 /// Where the home page leads.
-enum Route: Hashable { case ai, apiKey, fuzzy, phrases, typing, about, performance }
+enum Route: Hashable { case ai, apiKey, fuzzy, phrases, typing, about, appIcon, performance }
 
 /// Everything used often on one page: the languages, the layout and a tile for each feature, with
 /// a field to try the keyboard always at hand. What is set once is a level down.
@@ -45,6 +45,7 @@ struct HomePage: View {
                 case .phrases: PhrasesPage()
                 case .typing: TypingPage()
                 case .about: AboutPage()
+                case .appIcon: AppIconPage()
                 case .performance: PerfView()
                 }
             }

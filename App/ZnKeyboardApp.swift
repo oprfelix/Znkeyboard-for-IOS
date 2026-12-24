@@ -561,13 +561,15 @@ struct PhrasesPage: View {
 
 struct AboutPage: View {
     @EnvironmentObject private var store: Store
+    /// Read again on every return, since the choice is made one page further in.
+    @State private var icon = AppIconChoice.current
 
     var body: some View {
         List {
             // The app's own face: a large icon, its name, and the version under it.
             Section {
                 VStack(spacing: 10) {
-                    AppIcon(size: 96)
+                    AppIcon(size: 96, choice: icon)
                         .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
                     Text("ZnKeyboard").font(.title2.weight(.semibold))
                     Text("版本 \(Self.version)").font(.subheadline).foregroundStyle(.secondary)
@@ -584,6 +586,13 @@ struct AboutPage: View {
                         Spacer()
                         Text(store.aiConfigured ? Store.providerName(store.kind) : "未配置")
                             .foregroundStyle(store.aiConfigured ? Color.secondary : Color.orange)
+                    }
+                }
+                NavigationLink(value: Route.appIcon) {
+                    HStack {
+                        Label("App 图标", systemImage: "app.fill").labelStyle(.tile)
+                        Spacer()
+                        Text(icon.title).foregroundStyle(.secondary)
                     }
                 }
                 Button { Store.openSettings() } label: {
@@ -607,6 +616,7 @@ struct AboutPage: View {
             }
         }
         .pageBackground()
+        .onAppear { icon = .current }
         .navigationTitle("设置与关于")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -631,18 +641,86 @@ struct AboutPage: View {
 
 struct AppIcon: View {
     let size: CGFloat
+    var choice = AppIconChoice.current
 
     var body: some View {
-        Group {
-            if let icon = UIImage(named: "AppIcon60x60") {
-                Image(uiImage: icon).resizable()
-            } else {
-                Brand.accent
-            }
-        }
+        Image("\(choice.asset)Preview").resizable().accessibilityHidden(true)
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+/// The icons the user can put on the home screen. iOS keeps the choice, so the app stores none.
+enum AppIconChoice: String, CaseIterable, Identifiable {
+    case blue = "AppIcon", charcoal = "AppIconCharcoal", ivory = "AppIconIvory"
+
+    var id: String { rawValue }
+    var asset: String { rawValue }
+    /// What iOS calls it: the original has no name.
+    var alternateName: String? { self == .blue ? nil : rawValue }
+
+    var title: String {
+        switch self {
+        case .blue: return "经典蓝"
+        case .charcoal: return "炭黑金"
+        case .ivory: return "米白金"
+        }
+    }
+
+    static var current: AppIconChoice {
+        UIApplication.shared.alternateIconName.flatMap(AppIconChoice.init) ?? .blue
+    }
+}
+
+struct AppIconPage: View {
+    @State private var current = AppIconChoice.current
+    @State private var failed = false
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(AppIconChoice.allCases) { choice in
+                    Button { choose(choice) } label: {
+                        HStack(spacing: 16) {
+                            AppIcon(size: 60, choice: choice)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(choice.title).foregroundStyle(.primary)
+                                if choice == .blue { Text("默认").font(.footnote).foregroundStyle(.secondary) }
+                            }
+                            Spacer()
+                            if choice == current {
+                                Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Brand.accent)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(choice == current ? .isSelected : [])
+                }
+            } footer: {
+                Text("只更换主屏幕上的图标，键盘和设置不受影响。")
+            }
+        }
+        .pageBackground()
+        .navigationTitle("App 图标")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("图标没有换成功", isPresented: $failed) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请稍后再试一次。")
+        }
+    }
+
+    private func choose(_ choice: AppIconChoice) {
+        guard choice != current else { return }
+        UIApplication.shared.setAlternateIconName(choice.alternateName) { error in
+            DispatchQueue.main.async {
+                current = .current
+                failed = error != nil
+            }
+        }
     }
 }
 
