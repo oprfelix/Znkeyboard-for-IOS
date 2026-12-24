@@ -300,7 +300,102 @@ final class FakeField: TextTarget {
     var textBeforeCaret: String? { text }
     func setMarkedText(_ text: String) { marked = text }
     func commitText(_ text: String) { marked = ""; self.text += text }
+    func pickText(_ text: String) { commitText(text) }
     func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+}
+
+/// A field that settles unmarked text only at the end of the turn, as iOS does: marking again
+/// before that replaces the word, and inserted text lands in front of it.
+final class LateField: MarkableField, TextTarget {
+    var text = ""
+    var marked = ""
+    private var unmarking = false
+    private var work: [() -> Void] = []
+    lazy var writer = MarkedTextWriter(field: self) { [weak self] in self?.work.append($0) }
+
+    func markInField(_ text: String) { marked = text; unmarking = false }
+    func unmarkField() { unmarking = true }
+    func insertInField(_ text: String) { self.text += text }
+
+    var textBeforeCaret: String? { text }
+    func setMarkedText(_ text: String) { writer.compose(text) }
+    func commitText(_ text: String) { writer.commit(text) }
+    func pickText(_ text: String) { writer.pick(text) }
+    func deleteBackward() { writer.settle(); endTurn(); if !text.isEmpty { text.removeLast() } }
+
+    func endTurn() {
+        let due = work
+        work = []
+        due.forEach { $0() }
+        if unmarking {
+            text += marked
+            marked = ""
+            unmarking = false
+        }
+    }
+}
+
+func markedTextChecks(_ args: [String]) {
+    guard args.count > 2, let dict = MappedDictionary(path: args[1]), let model = LanguageModel(path: args[2]) else { return }
+    let lexicon = PinyinLexicon(dictionary: dict, model: model)
+    func start(_ letters: String) -> (LateField, KeyboardSession) {
+        let field = LateField()
+        let session = KeyboardSession(lexicon: lexicon, learner: PinyinLearner(data: PinyinUserData(), lexicon: lexicon), english: nil, target: field)
+        letters.forEach { session.type($0); field.endTurn() }
+        return (field, session)
+    }
+    func pick(_ word: String, _ field: LateField, _ session: KeyboardSession) {
+        guard let index = session.items.firstIndex(of: word) else { return check("\(word) is offered", false, session.items.prefix(8)) }
+        session.tapItem(index)
+        field.endTurn()
+    }
+    var (field, session) = start("yanju")
+    pick("盐", field, session)
+    check("a word picked for the first letters stays in front of the rest", field.text + field.marked == "盐ju", field.text + "|" + field.marked)
+    pick("局", field, session)
+    check("both picks end up in the field, once", field.text == "盐局" && field.marked.isEmpty, field.text + "|" + field.marked)
+
+    (field, session) = start("yanjuji")
+    pick("盐", field, session); pick("局", field, session); pick("鸡", field, session)
+    check("three picks in a row all stay", field.text == "盐局鸡" && field.marked.isEmpty, field.text + "|" + field.marked)
+
+    (field, session) = start("yanju")
+    pick("盐", field, session)
+    for _ in 0..<2 { session.backspace(); field.endTurn() }
+    check("deleting the rest keeps the picked word", field.text == "盐" && field.marked.isEmpty && !session.isComposing, field.text + "|" + field.marked)
+    session.backspace(); field.endTurn()
+    check("the next delete takes the word", field.text.isEmpty, field.text)
+
+    (field, session) = start("yanju")
+    pick("盐", field, session)
+    session.type("？"); field.endTurn()
+    check("a mark goes after both words", field.text.hasPrefix("盐") && field.text.count == 3 && field.text.hasSuffix("？") && field.marked.isEmpty, field.text)
+
+    // The 9-key keyboard shows the rest a few turns after the pick.
+    field = LateField()
+    field.writer.compose("yan ju"); field.endTurn()
+    field.writer.pick("盐"); field.endTurn(); field.endTurn()
+    field.writer.compose("ju"); field.endTurn()
+    check("the picked word waits for letters shown later", field.text + field.marked == "盐ju", field.text + "|" + field.marked)
+    field.writer.commit("焗"); field.endTurn()
+    check("and goes in with the last one", field.text == "盐焗" && field.marked.isEmpty, field.text + "|" + field.marked)
+
+    (field, session) = start("ni")
+    session.type("？"); field.endTurn()
+    check("a mark goes after the word, not before it", field.text == "你？" && field.marked.isEmpty, field.text)
+
+    (field, session) = start("yanju")
+    pick("盐", field, session)
+    field.writer.leave(); field.endTurn()
+    check("leaving the field keeps the picked word", field.text == "盐" && field.marked.isEmpty, field.text + "|" + field.marked)
+
+    (field, session) = start("yanju")
+    pick("盐", field, session)
+    field.writer.fieldChanged(isEmpty: false)
+    field.marked = ""
+    field.writer.fieldChanged(isEmpty: true)
+    session.type("n"); field.endTurn()
+    check("a word sent with the field does not come back", field.marked == "jun", field.marked)
 }
 
 func fuzzyChecks(_ args: [String]) {
@@ -2109,6 +2204,7 @@ if ProcessInfo.processInfo.environment["ZN_FUZZY_ONLY"] == "1" {
     touchLearningChecks()
     await aiChecks()
     everydayWordChecks(arguments)
+    markedTextChecks(arguments)
     learningChecks(arguments)
     sessionChecks(arguments)
     englishSmartChecks(arguments)

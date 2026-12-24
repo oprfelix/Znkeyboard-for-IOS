@@ -7,6 +7,8 @@ public protocol TextTarget: AnyObject {
     func setMarkedText(_ text: String)
     /// Replaces any marked text.
     func commitText(_ text: String)
+    /// [text] is picked for the first letters and the rest are still being composed.
+    func pickText(_ text: String)
     func deleteBackward()
 }
 
@@ -1058,7 +1060,8 @@ public final class KeyboardSession {
         var rest = letters.dropFirst(min(candidate.consumed, letters.count))
         while rest.first == "'" { rest = rest.dropFirst() }
         let isEnglish = candidate.id == PinyinEngine.englishId
-        target?.commitText(isEnglish && composingAfterLatin ? " \(candidate.text)" : candidate.text)
+        let picked = isEnglish && composingAfterLatin ? " \(candidate.text)" : candidate.text
+        if rest.isEmpty { target?.commitText(picked) } else { target?.pickText(picked) }
         englishWordJustCommitted = isEnglish
         englishWordsInARow = isEnglish ? englishWordsInARow + 1 : 0
         if isEnglish {

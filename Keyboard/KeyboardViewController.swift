@@ -2,7 +2,7 @@ import PinyinCore
 import UIKit
 
 /// The keyboard extension: a thin view over KeyboardSession.
-final class KeyboardViewController: UIInputViewController, TextTarget {
+final class KeyboardViewController: UIInputViewController, TextTarget, MarkableField {
     private let keys = KeyboardKeysView()
     private let grid = CandidateGridView()
     private let saved = SavedTextPanelView()
@@ -17,9 +17,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private let spellingRow = SpellingRowView()
     private var session: KeyboardSession?
     private var heightConstraint: NSLayoutConstraint?
-    private var hasMarkedText = false
-    /// Committed in the place of marked text, not settled yet.
-    private var settling: String?
+    /// How composed and finished text goes into the field.
+    private lazy var writer = MarkedTextWriter(field: self) { work in
+        DispatchQueue.main.async { MainActor.assumeIsolated(work) }
+    }
     /// The layout can be picked in the app while the keyboard is on screen.
     private var layoutSignal: LayoutSignal?
     private var engineRules = FuzzyRules.all
@@ -485,7 +486,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func viewWillDisappear(_ animated: Bool) {
         keys.hideLayoutHint()
-        settleMarkedText()
+        writer.leave()
         super.viewWillDisappear(animated)
 #if DEBUG || ZN_INTERNAL_PERFORMANCE
         diagnosticMemoryTimer?.invalidate()
@@ -626,6 +627,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        let proxy = textDocumentProxy
+        writer.fieldChanged(isEmpty: !proxy.hasText && (proxy.documentContextBeforeInput ?? "").isEmpty)
         guard let session, !session.isComposing else { return }
         if textDocumentProxy.documentContextBeforeInput != expectedBefore {
             expectedBefore = textDocumentProxy.documentContextBeforeInput
@@ -1096,48 +1099,24 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     var textBeforeCaret: String? { textDocumentProxy.documentContextBeforeInput }
 
-    func setMarkedText(_ text: String) {
-        settleMarkedText()
-        if text.isEmpty {
-            if hasMarkedText {
-                textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
-                textDocumentProxy.unmarkText()
-            }
-            hasMarkedText = false
-        } else {
-            textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
-            hasMarkedText = true
-        }
+    func setMarkedText(_ text: String) { writer.compose(text) }
+
+    func commitText(_ text: String) { writer.commit(text) }
+
+    func pickText(_ text: String) { writer.pick(text) }
+
+    func deleteBackward() {
+        writer.settle()
+        textDocumentProxy.deleteBackward()
     }
 
-    /// Text that takes the place of marked text is settled only at the end of this turn of the run
-    /// loop, along with whatever is committed right after it. iOS settles it late: a mark inserted
-    /// by itself landed before the word (「ni」 then ？ gave ？你), and marked by itself replaced it.
-    func commitText(_ text: String) {
-        if let settling {
-            markForSettling(settling + text)
-        } else if hasMarkedText {
-            hasMarkedText = false
-            markForSettling(text)
-            DispatchQueue.main.async { [weak self] in self?.settleMarkedText() }
-        } else {
-            textDocumentProxy.insertText(text)
-        }
-    }
+    // MARK: MarkableField
 
-    private func markForSettling(_ text: String) {
-        settling = text
+    func markInField(_ text: String) {
         textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
     }
 
-    private func settleMarkedText() {
-        guard settling != nil else { return }
-        settling = nil
-        textDocumentProxy.unmarkText()
-    }
+    func unmarkField() { textDocumentProxy.unmarkText() }
 
-    func deleteBackward() {
-        settleMarkedText()
-        textDocumentProxy.deleteBackward()
-    }
+    func insertInField(_ text: String) { textDocumentProxy.insertText(text) }
 }
