@@ -1757,3 +1757,314 @@
 价格	jia ge	600000
 物流	wu liu	600000
 库存	ku cun	600000
+盐焗	yan ju	20000
+盐焗鸡	yan ju ji	20000
+盐焗虾	yan ju xia	20000
+盐焗鸡爪	yan ju ji zhua	20000
+盐焗蛋	yan ju dan	20000
+盐焗鸡翅	yan ju ji chi	20000
+焗饭	ju fan	20000
+焗豆	ju dou	20000
+焗烤	ju kao	20000
+芝士焗饭	zhi shi ju fan	20000
+椒盐	jiao yan	20000
+椒盐虾	jiao yan xia	20000
+椒盐排骨	jiao yan pai gu	20000
+椒盐皮皮虾	jiao yan pi pi xia	20000
+蒜蓉	suan rong	20000
+蒜蓉虾	suan rong xia	20000
+蒜蓉粉丝	suan rong fen si	20000
+蒜蓉生蚝	suan rong sheng hao	20000
+蒜香	suan xiang	20000
+葱油	cong you	20000
+葱油饼	cong you bing	20000
+葱油拌面	cong you ban mian	20000
+孜然	zi ran	20000
+孜然羊肉	zi ran yang rou	20000
+酱香	jiang xiang	20000
+香辣	xiang la	20000
+香辣蟹	xiang la xie	20000
+麻辣	ma la	20000
+麻辣小龙虾	ma la xiao long xia	20000
+酸辣	suan la	20000
+酸辣汤	suan la tang	20000
+酸辣土豆丝	suan la tu dou si	20000
+糖醋	tang cu	20000
+糖醋里脊	tang cu li ji	20000
+糖醋鱼	tang cu yu	20000
+红烧	hong shao	20000
+红烧排骨	hong shao pai gu	20000
+红烧鱼	hong shao yu	20000
+红烧茄子	hong shao qie zi	20000
+红烧牛肉面	hong shao niu rou mian	20000
+清蒸	qing zheng	20000
+清蒸鱼	qing zheng yu	20000
+清蒸鲈鱼	qing zheng lu yu	20000
+清炒	qing chao	20000
+干煸豆角	gan bian dou jiao	20000
+干煸四季豆	gan bian si ji dou	20000
+干锅	gan guo	20000
+干锅花菜	gan guo hua cai	20000
+干锅牛蛙	gan guo niu wa	20000
+爆炒	bao chao	20000
+小炒肉	xiao chao rou	20000
+小炒黄牛肉	xiao chao huang niu rou	20000
+辣椒炒肉	la jiao chao rou	20000
+农家小炒肉	nong jia xiao chao rou	20000
+鱼香茄子	yu xiang qie zi	20000
+水煮牛肉	shui zhu niu rou	20000
+毛血旺	mao xue wang	20000
+口水鸡	kou shui ji	20000
+夫妻肺片	fu qi fei pian	20000
+辣子鸡	la zi ji	20000
+大盘鸡	da pan ji	20000
+黄焖鸡米饭	huang men ji mi fan	20000
+白切鸡	bai qie ji	20000
+手撕鸡	shou si ji	20000
+三杯鸡	san bei ji	20000
+叫花鸡	jiao hua ji	20000
+炸鸡排	zha ji pai	20000
+鸡爪	ji zhua	20000
+无骨鸡爪	wu gu ji zhua	20000
+柠檬鸡爪	ning meng ji zhua	20000
+可乐鸡翅	ke le ji chi	20000
+鸡公煲	ji gong bao	20000
+椰子鸡	ye zi ji	20000
+猪肚鸡	zhu du ji	20000
+北京烤鸭	bei jing kao ya	20000
+啤酒鸭	pi jiu ya	20000
+老鸭汤	lao ya tang	20000
+鸭脖	ya bo	20000
+鸭血粉丝	ya xue fen si	20000
+鸭血粉丝汤	ya xue fen si tang	20000
+锅包肉	guo bao rou	20000
+地三鲜	di san xian	20000
+溜肉段	liu rou duan	20000
+小鸡炖蘑菇	xiao ji dun mo gu	20000
+猪肉炖粉条	zhu rou dun fen tiao	20000
+酸菜白肉	suan cai bai rou	20000
+梅菜扣肉	mei cai kou rou	20000
+粉蒸肉	fen zheng rou	20000
+东坡肉	dong po rou	20000
+狮子头	shi zi tou	20000
+四喜丸子	si xi wan zi	20000
+木须肉	mu xu rou	20000
+京酱肉丝	jing jiang rou si	20000
+蚂蚁上树	ma yi shang shu	20000
+西红柿炒鸡蛋	xi hong shi chao ji dan	20000
+番茄炒鸡蛋	fan qie chao ji dan	20000
+番茄牛腩	fan qie niu nan	20000
+土豆炖牛肉	tu dou dun niu rou	20000
+葱爆羊肉	cong bao yang rou	20000
+手抓羊肉	shou zhua yang rou	20000
+羊肉串	yang rou chuan	20000
+烤羊腿	kao yang tui	20000
+烤全羊	kao quan yang	20000
+羊蝎子	yang xie zi	20000
+羊肉泡馍	yang rou pao mo	20000
+羊肉汤	yang rou tang	20000
+牛肉汤	niu rou tang	20000
+兰州拉面	lan zhou la mian	20000
+剁椒鱼头	duo jiao yu tou	20000
+臭鳜鱼	chou gui yu	20000
+松鼠桂鱼	song shu gui yu	20000
+佛跳墙	fo tiao qiang	20000
+避风塘	bi feng tang	20000
+避风塘炒蟹	bi feng tang chao xie	20000
+白灼虾	bai zhuo xia	20000
+白灼菜心	bai zhuo cai xin	20000
+油焖大虾	you men da xia	20000
+皮皮虾	pi pi xia	20000
+大闸蟹	da zha xie	20000
+花甲	hua jia	20000
+花甲粉	hua jia fen	20000
+花蛤	hua ge	20000
+生蚝	sheng hao	20000
+扇贝	shan bei	20000
+鲍鱼	bao yu	20000
+鱿鱼	you yu	20000
+铁板鱿鱼	tie ban you yu	20000
+三文鱼	san wen yu	20000
+干炒牛河	gan chao niu he	20000
+湿炒牛河	shi chao niu he	20000
+牛杂	niu za	20000
+牛腩面	niu nan mian	20000
+云吞面	yun tun mian	20000
+肠粉	chang fen	20000
+虾饺	xia jiao	20000
+烧麦	shao mai	20000
+叉烧	cha shao	20000
+叉烧包	cha shao bao	20000
+叉烧饭	cha shao fan	20000
+烧腊	shao la	20000
+烧鹅	shao e	20000
+烧鸭	shao ya	20000
+凤爪	feng zhua	20000
+豉汁排骨	chi zhi pai gu	20000
+豉油鸡	chi you ji	20000
+流沙包	liu sha bao	20000
+奶黄包	nai huang bao	20000
+菠萝包	bo luo bao	20000
+马拉糕	ma la gao	20000
+萝卜糕	luo bo gao	20000
+腊味饭	la wei fan	20000
+老火汤	lao huo tang	20000
+艇仔粥	ting zai zhou	20000
+及第粥	ji di zhou	20000
+砂锅粥	sha guo zhou	20000
+潮汕牛肉火锅	chao shan niu rou huo guo	20000
+牛肉丸	niu rou wan	20000
+鱼丸	yu wan	20000
+蚝烙	hao lao	20000
+蚵仔煎	ke zai jian	20000
+海蛎煎	hai li jian	20000
+沙茶面	sha cha mian	20000
+沙县小吃	sha xian xiao chi	20000
+卤肉饭	lu rou fan	20000
+卤味	lu wei	20000
+卤蛋	lu dan	20000
+卤煮	lu zhu	20000
+盐水鸭	yan shui ya	20000
+盐酥鸡	yan su ji	20000
+双皮奶	shuang pi nai	20000
+姜撞奶	jiang zhuang nai	20000
+龟苓膏	gui ling gao	20000
+烧仙草	shao xian cao	20000
+芋圆	yu yuan	20000
+芋泥	yu ni	20000
+西米露	xi mi lu	20000
+关东煮	guan dong zhu	20000
+鸡蛋灌饼	ji dan guan bing	20000
+擀面皮	gan mian pi	20000
+胡辣汤	hu la tang	20000
+担担面	dan dan mian	20000
+刀削面	dao xiao mian	20000
+油泼面	you po mian	20000
+臊子面	sao zi mian	20000
+烩面	hui mian	20000
+阳春面	yang chun mian	20000
+桂林米粉	gui lin mi fen	20000
+炒米粉	chao mi fen	20000
+炒粉	chao fen	20000
+炒河粉	chao he fen	20000
+扬州炒饭	yang zhou chao fan	20000
+石锅拌饭	shi guo ban fan	20000
+部队锅	bu dui guo	20000
+年糕	nian gao	20000
+炒年糕	chao nian gao	20000
+灌汤包	guan tang bao	20000
+生煎	sheng jian	20000
+水煎包	shui jian bao	20000
+锅贴	guo tie	20000
+红油抄手	hong you chao shou	20000
+水饺	shui jiao	20000
+豆花	dou hua	20000
+煎蛋	jian dan	20000
+荷包蛋	he bao dan	20000
+溏心蛋	tang xin dan	20000
+馒头	man tou	20000
+花卷	hua juan	20000
+八宝粥	ba bao zhou	20000
+白粥	bai zhou	20000
+鸳鸯锅	yuan yang guo	20000
+黄喉	huang hou	20000
+鸭肠	ya chang	20000
+肥羊	fei yang	20000
+午餐肉	wu can rou	20000
+金针菇	jin zhen gu	20000
+娃娃菜	wa wa cai	20000
+冻豆腐	dong dou fu	20000
+油豆皮	you dou pi	20000
+豆皮	dou pi	20000
+宽粉	kuan fen	20000
+贡菜	gong cai	20000
+蘸料	zhan liao	20000
+蘸水	zhan shui	20000
+麻酱	ma jiang	20000
+蚝油	hao you	20000
+生抽	sheng chou	20000
+老抽	lao chou	20000
+豆瓣酱	dou ban jiang	20000
+沙茶酱	sha cha jiang	20000
+花椒	hua jiao	20000
+八角	ba jiao	20000
+桂皮	gui pi	20000
+香叶	xiang ye	20000
+蒜末	suan mo	20000
+葱花	cong hua	20000
+姜丝	jiang si	20000
+料酒	liao jiu	20000
+白胡椒	bai hu jiao	20000
+黑胡椒	hei hu jiao	20000
+黑椒牛柳	hei jiao niu liu	20000
+里脊	li ji	20000
+五花肉	wu hua rou	20000
+排骨	pai gu	20000
+猪蹄	zhu ti	20000
+猪脚饭	zhu jiao fan	20000
+隆江猪脚饭	long jiang zhu jiao fan	20000
+肥肠	fei chang	20000
+溜肥肠	liu fei chang	20000
+肥肠粉	fei chang fen	20000
+腰花	yao hua	20000
+爆炒腰花	bao chao yao hua	20000
+牛腩	niu nan	20000
+牛腱子	niu jian zi	20000
+牛蛙	niu wa	20000
+西冷牛排	xi leng niu pai	20000
+肋排	lei pai	20000
+羊排	yang pai	20000
+培根	pei gen	20000
+肉酱面	rou jiang mian	20000
+寿喜锅	shou xi guo	20000
+乌冬面	wu dong mian	20000
+天妇罗	tian fu luo	20000
+鳗鱼饭	man yu fan	20000
+咖喱饭	ka li fan	20000
+咖喱鸡	ka li ji	20000
+冬阴功	dong yin gong	20000
+冬阴功汤	dong yin gong tang	20000
+轻食	qing shi	20000
+凉拌	liang ban	20000
+凉拌木耳	liang ban mu er	20000
+皮蛋豆腐	pi dan dou fu	20000
+蚝油生菜	hao you sheng cai	20000
+手撕包菜	shou si bao cai	20000
+醋溜白菜	cu liu bai cai	20000
+上汤娃娃菜	shang tang wa wa cai	20000
+空心菜	kong xin cai	20000
+西兰花	xi lan hua	20000
+折耳根	zhe er gen	20000
+紫菜蛋花汤	zi cai dan hua tang	20000
+冬瓜排骨汤	dong gua pai gu tang	20000
+玉米排骨汤	yu mi pai gu tang	20000
+番茄蛋汤	fan qie dan tang	20000
+疙瘩汤	ge da tang	20000
+酸梅汤	suan mei tang	20000
+绿豆汤	lv dou tang	20000
+凉茶	liang cha	20000
+奶盖	nai gai	20000
+椰果	ye guo	20000
+糖葫芦	tang hu lu	20000
+烤红薯	kao hong shu	20000
+糖炒栗子	tang chao li zi	20000
+提拉米苏	ti la mi su	20000
+千层蛋糕	qian ceng dan gao	20000
+绿豆糕	lv dou gao	20000
+驴打滚	lv da gun	20000
+糍粑	ci ba	20000
+冰粉	bing fen	20000
+锅巴	guo ba	20000
+溜溜梅	liu liu mei	20000
+下饭菜	xia fan cai	20000
+招牌菜	zhao pai cai	20000
+川菜	chuan cai	20000
+粤菜	yue cai	20000
+湘菜	xiang cai	20000
+东北菜	dong bei cai	20000
+大排档	da pai dang	20000
+烧烤摊	shao kao tan	20000
+茶餐厅	cha can ting	20000
+免葱	mian cong	20000
+少油	shao you	20000
+少盐	shao yan	20000

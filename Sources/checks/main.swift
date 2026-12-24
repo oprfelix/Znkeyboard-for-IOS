@@ -220,7 +220,9 @@ func everydayWordChecks(_ args: [String]) {
     check("everyday words are in the first five for their initials", missing(everyday, within: 5).isEmpty, missing(everyday, within: 5))
     let others = [("sj", "时间"), ("sj", "手机"), ("gj", "国家"), ("dd", "订单"), ("fh", "发货"), ("kh", "客户"), ("cp", "产品"), ("bj", "报价")]
     check("common and trade words stay in the first five", missing(others, within: 5).isEmpty, missing(others, within: 5))
-    let spelled = [("luosifen", "螺蛳粉"), ("natie", "拿铁"), ("duanshipin", "短视频"), ("moyu", "摸鱼"), ("fangjia", "放假"), ("wa", "哇"), ("he", "和")]
+    let spelled = [("luosifen", "螺蛳粉"), ("yanjuji", "盐焗鸡"), ("suanrong", "蒜蓉"), ("maoxuewang", "毛血旺"), ("ganchaoniuhe", "干炒牛河"), ("natie", "拿铁"), ("duanshipin", "短视频"), ("moyu", "摸鱼"), ("fangjia", "放假"), ("wa", "哇"), ("he", "和")]
+    let dish = missing([("yanju", "盐焗")], within: 5)
+    check("盐焗 is in the first five", dish.isEmpty, engine.candidates("yanju").prefix(6).map(\.text))
     check("whole pinyin gives the word first", missing(spelled, within: 1).isEmpty, missing(spelled, within: 1))
 }
 
