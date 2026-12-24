@@ -114,7 +114,15 @@ final class Store: ObservableObject {
     @Published var keyPopup = SharedSettings.keyPopupEnabled { didSet { SharedSettings.keyPopupEnabled = keyPopup } }
     @Published var autoCapitalize = SharedSettings.autoCapitalize { didSet { SharedSettings.autoCapitalize = autoCapitalize } }
     @Published var doubleSpace = SharedSettings.doubleSpacePeriod { didSet { SharedSettings.doubleSpacePeriod = doubleSpace } }
-    @Published var nineKey = SharedSettings.nineKey { didSet { SharedSettings.nineKey = nineKey } }
+    @Published var nineKey = SharedSettings.nineKey {
+        didSet {
+            guard nineKey != SharedSettings.nineKey else { return }
+            SharedSettings.nineKey = nineKey
+            LayoutSignal.post()
+        }
+    }
+    /// The layout can be switched on the keyboard while this app shows it.
+    private var layoutSignal: LayoutSignal?
     @Published var adaptiveTouch = SharedSettings.adaptiveTouch { didSet { SharedSettings.adaptiveTouch = adaptiveTouch } }
     @Published var aiRerank = SharedSettings.aiRerank { didSet { SharedSettings.aiRerank = aiRerank } }
     @Published var phrases = SavedTexts.phrases { didSet { SavedTexts.phrases = phrases } }
@@ -153,8 +161,14 @@ final class Store: ObservableObject {
         return list.contains(id + ".keyboard")
     }
 
-    /// The keyboard writes these with full access; nothing tells the app sooner.
+    /// The keyboard writes these with full access; only the layout tells the app sooner.
     func refresh() {
+        if layoutSignal == nil {
+            layoutSignal = LayoutSignal { [weak self] in
+                guard let self, self.nineKey != SharedSettings.nineKey else { return }
+                self.nineKey = SharedSettings.nineKey
+            }
+        }
         let added = Store.keyboardIsAdded()
         if keyboardAdded != added { keyboardAdded = added }
         // Without full access the keyboard can't clear its own flag; a removed keyboard has none.

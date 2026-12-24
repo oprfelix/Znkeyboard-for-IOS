@@ -20,6 +20,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var hasMarkedText = false
     /// Committed in the place of marked text, not settled yet.
     private var settling: String?
+    /// The layout can be picked in the app while the keyboard is on screen.
+    private var layoutSignal: LayoutSignal?
     private var engineRules = FuzzyRules.all
     private var expectedBefore: String?
     private let card = ReadingCardView()
@@ -34,6 +36,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var request: Task<Void, Never>?
     private let client = AIClient()
     private static let barHeight: CGFloat = 43
+    /// Without the system's own margin the bar would touch the top edge.
+    private static let topMargin: CGFloat = CandidateBarView.systemLeavesTopMargin ? 0 : 8
     private static let spellingHeight: CGFloat = 30
     private static let multiTapWindow: CFTimeInterval = 0.8
     /// The field shows a few hundred characters before the caret; a long line takes more reads.
@@ -50,7 +54,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         return session?.spellings ?? []
     }
     private var lastMultiTap: (letters: String, index: Int, upper: Bool, at: CFTimeInterval)?
-    private var keyboardHeight: CGFloat { Self.barHeight + keysHeight + spellingSize }
+    private var keyboardHeight: CGFloat { Self.topMargin + Self.barHeight + keysHeight + spellingSize }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -78,7 +82,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         barHeight = bar.heightAnchor.constraint(equalToConstant: Self.barHeight)
         spellingRowHeight = spellingRow.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: root.topAnchor),
+            card.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.topMargin),
             card.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             card.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             spellingRow.topAnchor.constraint(equalTo: card.bottomAnchor),
@@ -180,6 +184,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         keys.onDeliveryTime = { [weak self] ms in self?.noteDelivery(ms) }
         keys.onLetter = { [weak self] text, tap, sample in self?.typed(text, tap, sample) }
         keys.onHeldDigit = { [weak self] digit in self?.replaceWithDigit(digit) }
+        layoutSignal = LayoutSignal { [weak self] in
+            let nine = SharedSettings.nineKey
+            if let self, self.keys.nineKey != nine { self.showLayout(nine) }
+        }
         keys.typing = typing
         keys.onMoveCaret = { [weak self] steps in self?.moveCaret(steps) }
         keys.onBeginPointing = { [weak self] in self?.session?.beginPointing() ?? false }
@@ -672,9 +680,15 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         afterKey(session)
     }
 
-    /// The layout picked on the keyboard; the app shows it next time it opens.
+    /// The layout picked on the keyboard.
     private func chooseLayout(_ nine: Bool) {
         SharedSettings.nineKey = nine
+        // Without full access the choice stays in the keyboard, and the app has nothing to read.
+        if hasFullAccess { LayoutSignal.post() }
+        showLayout(nine)
+    }
+
+    private func showLayout(_ nine: Bool) {
         keys.nineKey = nine
         session?.nineKey = nine
         heightConstraint?.constant = keyboardHeight
@@ -923,7 +937,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             : 0
         let rowSize = spellingSize
         if spellingRowHeight.constant != rowSize { spellingRowHeight.constant = rowSize }
-        let height = keysHeight + barSize + cardSize + rowSize
+        let height = Self.topMargin + keysHeight + barSize + cardSize + rowSize
         if heightConstraint?.constant != height { heightConstraint?.constant = height }
     }
 

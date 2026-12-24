@@ -105,8 +105,16 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     private let label = UILabel()
     private let scroller = CandidateScroller()
     private let fix = UIButton(type: .system)
-    /// Its tile ends where the keys' last column does.
-    private let expand = CandidateBarButton(rightInset: 6, centerY: CandidateBarView.tileCenterY)
+    /// iOS 26 leaves about 16 points of its own above a keyboard; iOS 27 doesn't.
+    static let systemLeavesTopMargin: Bool = {
+        if #available(iOS 27, *) { return false }
+        if #available(iOS 26, *) { return true }
+        return false
+    }()
+    /// Its tile ends about where the keys' last column does; nearer the top edge it stays further
+    /// in, clear of the keyboard's round corner.
+    private static let expandInset: CGFloat = systemLeavesTopMargin ? 6 : 10
+    private let expand = CandidateBarButton(rightInset: CandidateBarView.expandInset, centerY: CandidateBarView.tileCenterY)
     private var fixWidth: NSLayoutConstraint!
     /// 文A beside the candidates, as on Android: translates what is being typed.
     private let quickTranslate = CandidateBarButton(rightInset: 3, centerY: CandidateBarView.tileCenterY)
@@ -293,7 +301,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
             expand.trailingAnchor.constraint(equalTo: trailingAnchor),
             expand.topAnchor.constraint(equalTo: topAnchor),
             expand.bottomAnchor.constraint(equalTo: bottomAnchor),
-            expand.widthAnchor.constraint(equalToConstant: 50),
+            expand.widthAnchor.constraint(equalToConstant: 44 + Self.expandInset),
             quickTranslate.trailingAnchor.constraint(equalTo: expand.leadingAnchor),
             quickTranslate.topAnchor.constraint(equalTo: topAnchor),
             quickTranslate.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -646,8 +654,8 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
     private static let minItemWidth: CGFloat = 52
     private static let itemFont = UIFont.systemFont(ofSize: 21, weight: .medium)
     private static let firstFont = UIFont.systemFont(ofSize: 22, weight: .semibold)
-    /// The system leaves a margin of its own above the keyboard, so the row sits this much over
-    /// the bar's middle to even out the space around it. Touches still use the bar's full height.
+    /// There is a margin above the bar, so the row sits this much over the bar's middle to even
+    /// out the space around it. Touches still use the bar's full height.
     private static let lift: CGFloat = 2.5
     /// The middle of the words, the tiles and the tools, from the top of the 43-high bar: the
     /// row starts 2 down and is 41 high.
