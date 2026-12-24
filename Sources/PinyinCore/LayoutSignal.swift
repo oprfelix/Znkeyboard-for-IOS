@@ -1,7 +1,8 @@
 import Foundation
 
-/// Tells the other side, app or keyboard, that the layout was changed: both can be on screen at
-/// once, and shared defaults don't say when the other process writes them. Carries no data.
+/// Tells the other side, app or keyboard, that the layout or how to translate (the language and
+/// style) was changed: both can be on screen at once, and shared defaults don't say when the other
+/// process writes them. Carries no data.
 public final class LayoutSignal {
     private static let name = "com.oprfelix.znkeyboard.layoutChanged" as CFString
     private let onChange: () -> Void

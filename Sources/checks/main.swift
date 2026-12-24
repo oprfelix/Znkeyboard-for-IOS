@@ -159,6 +159,15 @@ func aiChecks() async {
     _ = try? await client.translate("你好", to: TranslateLanguage.all[3], with: provider)
     let translated = ((StubProtocol.bodies.last?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
     check("translate names the language", translated.contains("written in Spanish") && !translated.contains("{language}"))
+    var styled: [String] = []
+    for style in TranslateStyle.allCases {
+        StubProtocol.replies = [(200, reply("Hola."))]
+        _ = try? await client.translate("你好", to: TranslateLanguage.all[3], style: style, with: provider)
+        styled.append(((StubProtocol.bodies.last?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? "")
+    }
+    check("the automatic style leaves the prompt alone", styled[0] == translated)
+    check("each other style adds its own instruction", Set(styled).count == TranslateStyle.allCases.count &&
+        styled.dropFirst().allSatisfy { $0.hasPrefix(translated) && $0.contains("Style chosen by the user") })
     StubProtocol.replies = [(200, reply("Hi"))]
     _ = try? await client.read("你好吗", in: TranslateLanguage.all[1], with: provider)
     let read = ((StubProtocol.bodies.last?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""

@@ -117,11 +117,44 @@ struct HomePage: View {
     private var languages: some View {
         VStack(spacing: 14) {
             languageLine("我写的", $store.translate)
+            styles
             Rectangle().fill(.primary.opacity(0.08)).frame(height: 0.5)
             languageLine("收到的", $store.reading)
         }
         .padding(18)
         .background(Brand.card, in: Card.shape)
+    }
+
+    /// How what the user writes should sound once translated.
+    @ViewBuilder
+    private var styles: some View {
+        if typeSize.isAccessibilitySize {
+            HStack {
+                Text("风格").font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+                Picker("翻译风格", selection: $store.translateStyle) {
+                    ForEach(TranslateStyle.allCases, id: \.self) { Text($0.chineseName).tag($0) }
+                }
+                .tint(Brand.accent)
+            }
+        } else {
+            HStack(spacing: 6) {
+                ForEach(TranslateStyle.allCases, id: \.self) { style in
+                    let picked = style == store.translateStyle
+                    Button { store.translateStyle = style } label: {
+                        Text(style.chineseName).font(.subheadline.weight(picked ? .semibold : .regular))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .foregroundStyle(picked ? Brand.accent : Color.secondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .background(picked ? Brand.tint : Color.primary.opacity(0.04), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("翻译风格，\(style.chineseName)")
+                    .accessibilityAddTraits(picked ? .isSelected : [])
+                }
+            }
+        }
     }
 
     private func languageLine(_ title: String, _ value: Binding<TranslateLanguage>) -> some View {

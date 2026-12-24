@@ -126,9 +126,9 @@ public final class AIClient {
             .sorted()
     }
 
-    /// Polishes [text] and writes it in [language], to send to someone.
-    public func translate(_ text: String, to language: TranslateLanguage, with provider: AIProvider) async throws -> String {
-        let system = Prompts.rewrite + "\n\n---\n\n" + Prompts.translate.replacingOccurrences(of: "{language}", with: language.name)
+    /// Polishes [text] and writes it in [language], to send to someone, sounding as [style] says.
+    public func translate(_ text: String, to language: TranslateLanguage, style: TranslateStyle = .auto, with provider: AIProvider) async throws -> String {
+        let system = Prompts.rewrite + "\n\n---\n\n" + Prompts.translate.replacingOccurrences(of: "{language}", with: language.name) + style.prompt
         return try await request(system: system, text: text, provider: provider)
     }
 

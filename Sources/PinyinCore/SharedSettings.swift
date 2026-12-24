@@ -42,6 +42,11 @@ public enum SharedSettings {
         set { defaults.set(newValue.code, forKey: "translateLanguage") }
     }
 
+    public static var translateStyle: TranslateStyle {
+        get { defaults.string(forKey: "translateStyle").flatMap(TranslateStyle.init) ?? .auto }
+        set { defaults.set(newValue.rawValue, forKey: "translateStyle") }
+    }
+
     public static var readingLanguage: TranslateLanguage {
         get { language(forKey: "readingLanguage") ?? TranslateLanguage.all[1] }
         set { defaults.set(newValue.code, forKey: "readingLanguage") }

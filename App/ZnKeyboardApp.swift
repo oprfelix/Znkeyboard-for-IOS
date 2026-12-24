@@ -89,6 +89,7 @@ final class Store: ObservableObject {
         didSet { SharedSettings.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
     @Published var translate = SharedSettings.translateLanguage { didSet { SharedSettings.translateLanguage = translate } }
+    @Published var translateStyle = SharedSettings.translateStyle { didSet { SharedSettings.translateStyle = translateStyle } }
     @Published var reading = SharedSettings.readingLanguage { didSet { SharedSettings.readingLanguage = reading } }
     @Published var fuzzyRules = SharedSettings.fuzzyRules { didSet { SharedSettings.fuzzyRules = fuzzyRules } }
     @Published var haptics = SharedSettings.hapticsEnabled { didSet { SharedSettings.hapticsEnabled = haptics } }
@@ -143,12 +144,11 @@ final class Store: ObservableObject {
         return list.contains(id + ".keyboard")
     }
 
-    /// The keyboard writes these with full access; only the layout tells the app sooner.
+    /// The keyboard writes these with full access; only the layout and how to translate tell the app sooner.
     func refresh() {
         if layoutSignal == nil {
             layoutSignal = LayoutSignal { [weak self] in
-                guard let self, self.nineKey != SharedSettings.nineKey else { return }
-                self.nineKey = SharedSettings.nineKey
+                self?.takeKeyboardChoices()
             }
         }
         let added = Store.keyboardIsAdded()
@@ -157,9 +157,16 @@ final class Store: ObservableObject {
         if added == false, SharedSettings.keyboardHasFullAccess { SharedSettings.keyboardHasFullAccess = false }
         if fullAccess != SharedSettings.keyboardHasFullAccess { fullAccess = SharedSettings.keyboardHasFullAccess }
         if readTried != SharedSettings.readTried { readTried = SharedSettings.readTried }
-        if nineKey != SharedSettings.nineKey { nineKey = SharedSettings.nineKey }
+        takeKeyboardChoices()
         let saved = SavedTexts.phrases
         if phrases != saved { phrases = saved }
+    }
+
+    /// What can be chosen on the keyboard as well as here.
+    private func takeKeyboardChoices() {
+        if nineKey != SharedSettings.nineKey { nineKey = SharedSettings.nineKey }
+        if translate != SharedSettings.translateLanguage { translate = SharedSettings.translateLanguage }
+        if translateStyle != SharedSettings.translateStyle { translateStyle = SharedSettings.translateStyle }
     }
 
     func loadModels() async {

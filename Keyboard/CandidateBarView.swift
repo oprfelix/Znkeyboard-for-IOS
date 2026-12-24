@@ -222,7 +222,7 @@ final class CandidateBarView: UIView, UIScrollViewDelegate {
         languageChip.semanticContentAttribute = .forceRightToLeft
         languageChip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 12)
         languageChip.imageEdgeInsets = UIEdgeInsets(top: 0, left: 3, bottom: 0, right: -3)
-        languageChip.accessibilityHint = "选择翻译语言"
+        languageChip.accessibilityHint = "选择翻译语言和风格"
         languageChip.addTarget(self, action: #selector(languageTapped), for: .touchUpInside)
         // The chip first, so 翻译 and its shadow lie over it.
         for item in [languageChip, translate] as [UIView] {

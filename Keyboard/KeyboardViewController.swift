@@ -123,6 +123,13 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         languages.isHidden = true
         languages.onPick = { [weak self] language in
             SharedSettings.translateLanguage = language
+            if self?.hasFullAccess == true { LayoutSignal.post() }
+            self?.choosingLanguage = false
+            self?.render()
+        }
+        languages.onStyle = { [weak self] style in
+            SharedSettings.translateStyle = style
+            if self?.hasFullAccess == true { LayoutSignal.post() }
             self?.choosingLanguage = false
             self?.render()
         }
@@ -783,7 +790,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         let covered = savedTab != nil || choosingLanguage
         saved.isHidden = savedTab == nil
         languages.isHidden = !choosingLanguage
-        if choosingLanguage { languages.show(selected: SharedSettings.translateLanguage) }
+        if choosingLanguage { languages.show(selected: SharedSettings.translateLanguage, style: SharedSettings.translateStyle) }
         grid.isHidden = !expanded || covered
         keys.isHidden = expanded || covered
         if !session.isComposing, session.items.isEmpty {
@@ -1004,10 +1011,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             showCardMessage("先输入文字，或选中一段文字。")
             return
         }
-        let language = SharedSettings.translateLanguage
+        let language = SharedSettings.translateLanguage, style = SharedSettings.translateStyle
         replacement = (text, selected.isEmpty, text)
-        run(title: "翻译 → \(language.chineseName)", keepsResult: true, flows: true) { [client] in
-            try await client.translate(text, to: language, with: SharedSettings.provider)
+        run(title: "翻译 → \(language.chineseName)" + (style == .auto ? "" : " · \(style.chineseName)"), keepsResult: true, flows: true) { [client] in
+            try await client.translate(text, to: language, style: style, with: SharedSettings.provider)
         }
     }
 
