@@ -194,6 +194,21 @@ func aiChecks() async {
     check("links not offered", !AIClient.isWorthReading("https://a.com/1", target: TranslateLanguage.all[1]))
 }
 
+/// Everyday words come up for their initials, without pushing out common or trade words.
+func everydayWordChecks(_ args: [String]) {
+    guard args.count > 2, let dict = MappedDictionary(path: args[1]), let model = LanguageModel(path: args[2]) else { return }
+    let engine = PinyinEngine(lexicon: PinyinLexicon(dictionary: dict, model: model, fuzzy: .standard))
+    func missing(_ wanted: [(String, String)], within count: Int) -> [String] {
+        wanted.filter { input, text in !engine.candidates(input).prefix(count).contains { $0.text == text } }.map { "\($0.0) \($0.1)" }
+    }
+    let everyday = [("dc", "打车"), ("sj", "睡觉"), ("xb", "下班"), ("cf", "吃饭"), ("wa", "晚安"), ("dwm", "点外卖"), ("slm", "睡了吗")]
+    check("everyday words are in the first five for their initials", missing(everyday, within: 5).isEmpty, missing(everyday, within: 5))
+    let others = [("sj", "时间"), ("sj", "手机"), ("gj", "国家"), ("dd", "订单"), ("fh", "发货"), ("kh", "客户"), ("cp", "产品"), ("bj", "报价")]
+    check("common and trade words stay in the first five", missing(others, within: 5).isEmpty, missing(others, within: 5))
+    let spelled = [("luosifen", "螺蛳粉"), ("natie", "拿铁"), ("duanshipin", "短视频"), ("moyu", "摸鱼"), ("fangjia", "放假"), ("wa", "哇"), ("he", "和")]
+    check("whole pinyin gives the word first", missing(spelled, within: 1).isEmpty, missing(spelled, within: 1))
+}
+
 func learningChecks(_ args: [String]) {
     // dict.bin lm.bin bench.tsv learn-cases.tsv (see README); with fewer, the checks that need
     // them are skipped instead of indexing past the arguments.
@@ -2078,6 +2093,7 @@ if ProcessInfo.processInfo.environment["ZN_FUZZY_ONLY"] == "1" {
     shiftStateChecks()
     touchLearningChecks()
     await aiChecks()
+    everydayWordChecks(arguments)
     learningChecks(arguments)
     sessionChecks(arguments)
     englishSmartChecks(arguments)

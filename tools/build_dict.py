@@ -8,7 +8,7 @@ memory and nothing is parsed into objects. Little-endian, 4-byte aligned section
   rows of two or more syllables
   text offsets (rows + 1, u32), syllable offsets (rows + 1, u32), word ids (rows, i32),
   scores (rows, f32), rows by text (rows, u32: for prefix searches), flags (rows, u8: 1 = trade
-  word), syllable ids (u16), initials (u8), text (UTF-8), rows by 9-key code, best first (rows,
+  word, 2 = everyday word), syllable ids (u16), initials (u8), text (UTF-8), rows by 9-key code, best first (rows,
   u32), rows of two or more syllables by the code of their initials, best first (u32), syllable
   names (\\n-joined)
 
@@ -16,14 +16,19 @@ Rows are sorted by their initials, then best first, so a binary search finds the
 initials and the first match is the best. Word ids are distinct dict.tsv texts in file order, the
 ids lm.bin was built for; trade words not in dict.tsv have id -1.
 
-Usage: tools/build_dict.py <dict.tsv> <trade.tsv>... <dict.bin>
-(trade.tsv is Android's, then tools/trade_extra.tsv and tools/chat_phrases.tsv.)
+Usage: tools/build_dict.py <dict.tsv> <trade.tsv>... [--everyday <words.tsv>...] <dict.bin>
+(trade.tsv is Android's, then tools/trade_extra.tsv; the everyday lists are
+tools/chat_phrases.tsv and tools/everyday.tsv.) A list's weight is the least its word gets, so a
+common word the dictionary counts as rare (打车) still comes up for its initials.
 """
 import math
 import struct
 import sys
 
-dict_path, *trade_paths, out_path = sys.argv[1:]
+TRADE, EVERYDAY = 1, 2
+dict_path, *lists, out_path = sys.argv[1:]
+at = lists.index("--everyday") if "--everyday" in lists else len(lists)
+lists = [(path, TRADE) for path in lists[:at]] + [(path, EVERYDAY) for path in lists[at + 1:]]
 rows, ids, total = [], {}, 0.0
 for line in open(dict_path, encoding="utf8"):
     text, spelling, weight = line.rstrip("\n").split("\t")[:3]
@@ -33,15 +38,18 @@ for line in open(dict_path, encoding="utf8"):
 dict_rows = len(rows)
 known = {(r[0], " ".join(r[1])): r for r in rows}
 spoken = {s for r in rows for s in r[1]}
-for line in (line for path in trade_paths for line in open(path, encoding="utf8")):
+for line, flag in ((line, flag) for path, flag in lists for line in open(path, encoding="utf8")):
     parts = line.rstrip("\n").split("\t")
     if len(parts) != 3 or not set(parts[1].split(" ")) <= spoken:
         continue
-    if (parts[0], parts[1]) in known:
-        known[(parts[0], parts[1])][4] = 1
-    else:
-        weight = max(float(parts[2]), 1.0)
-        rows.append([parts[0], parts[1].split(" "), math.log(weight), -1, 1, len(rows)])
+    weight = math.log(max(float(parts[2]), 1.0))
+    row = known.get((parts[0], parts[1]))
+    if row is None:
+        row = known[(parts[0], parts[1])] = [parts[0], parts[1].split(" "), weight, -1, 0, len(rows)]
+        rows.append(row)
+    elif flag == EVERYDAY:
+        row[2] = max(row[2], weight)
+    row[4] |= flag
 
 names = sorted({s for r in rows for s in r[1]})
 index = {name: i for i, name in enumerate(names)}

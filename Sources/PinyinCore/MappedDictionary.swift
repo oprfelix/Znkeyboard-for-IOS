@@ -77,6 +77,7 @@ public final class MappedDictionary {
 
     public func score(at row: Int) -> Float { scores[row] }
     public func isTrade(at row: Int) -> Bool { flags[row] & 1 != 0 }
+    public func isEveryday(at row: Int) -> Bool { flags[row] & 2 != 0 }
     public func syllableIds(at row: Int) -> UnsafeBufferPointer<UInt16> {
         let start = Int(syllableOffsets[row])
         return UnsafeBufferPointer(start: syllableIds + start, count: Int(syllableOffsets[row + 1]) - start)

@@ -61,6 +61,7 @@ public final class PinyinEngine {
         static let minBeforeInitials = 3
         static let maxBeforeInitials = 5
         static let minLettersNearTop = 3
+        static let everydayInitialsAt = 4
         static let maxCandidates = 80
         static let fullMatchLimit = 30
         static let partialMatchLimit = 8
@@ -124,6 +125,7 @@ public final class PinyinEngine {
     struct InitialCandidate: Sendable {
         let candidate: Candidate
         let cost: Float
+        let everyday: Bool
     }
 
     public func candidates(_ input: String, before: SentenceDecoder.Context? = nil, taps: SentenceDecoder.Taps? = nil,
@@ -265,17 +267,25 @@ public final class PinyinEngine {
             let word = match.word
             return InitialCandidate(
                 candidate: Candidate(text: word.text, consumed: length, syllables: word.syllables, parts: nil, spelling: nil, id: word.id),
-                cost: decoder.wordCost(match, after: before)
+                cost: decoder.wordCost(match, after: before),
+                everyday: word.everyday
             )
         }
     }
 
     private static func withInitialWords(_ words: [Candidate], assembly: Assembly) -> [Candidate] {
         let length = assembly.length
-        let added = assembly.initials.filter { entry in !words.contains { $0.text == entry.candidate.text } }
-            .sorted { $0.cost < $1.cost }.map(\.candidate)
+        let entries = assembly.initials.filter { entry in !words.contains { $0.text == entry.candidate.text } }
+            .sorted { $0.cost < $1.cost }
+        var added = entries.map(\.candidate)
         if added.isEmpty { return words }
         if assembly.whole {
+            var words = words
+            // wa is 哇 but also 晚安: the best everyday word comes after the first few characters,
+            // not after all of them.
+            if length == 2, words.count > C.everydayInitialsAt, let everyday = entries.firstIndex(where: \.everyday) {
+                words.insert(added.remove(at: everyday), at: C.everydayInitialsAt)
+            }
             let at = words.firstIndex { $0.consumed < length } ?? words.count
             return Array(words[0..<at]) + added + Array(words[at...])
         }

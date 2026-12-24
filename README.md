@@ -36,6 +36,6 @@ swift build -c release
 Dictionary and prompts, after changing them on Android:
 
 ```bash
-tools/build_dict.py dict.tsv trade.tsv Sources/PinyinCore/Resources/dict.bin
+tools/build_dict.py dict.tsv trade.tsv tools/trade_extra.tsv --everyday tools/chat_phrases.tsv tools/everyday.tsv Sources/PinyinCore/Resources/dict.bin
 tools/build_prompts.py assets/prompts Sources/PinyinCore/Prompts.generated.swift
 ```

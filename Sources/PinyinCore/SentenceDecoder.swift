@@ -69,6 +69,9 @@ public final class SentenceDecoder {
 
     private enum C {
         static let tradeBonus: Float = 2.5
+        /// Less than trade terms get: the language model has read more chat than trade, and more
+        /// would put these words ahead of common ones (时间, 手机) for the same initials.
+        static let everydayBonus: Float = 1.5
         static let maxInput = 60
         static let maxCache = 3000
         static let fuzzyChoices = 16
@@ -311,7 +314,8 @@ public final class SentenceDecoder {
             }
             logP = log(keep * exp(logP) + personal)
         }
-        if match.word.trade { logP = min(logP + C.tradeBonus, 0) }
+        let bonus = max(match.word.trade ? C.tradeBonus : 0, match.word.everyday ? C.everydayBonus : 0)
+        if bonus > 0 { logP = min(logP + bonus, 0) }
         return C.lmWordCost - C.lmWeight * logP
     }
 

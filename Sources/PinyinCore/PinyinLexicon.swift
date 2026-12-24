@@ -6,6 +6,8 @@ public struct Word {
     public let syllables: [String]
     public let id: Int
     public let trade: Bool
+    /// From the lists of what people say to friends and family; like [trade], it ranks higher.
+    public var everyday = false
 }
 
 /// A word found for typed pieces, with what it ranks by.
@@ -361,7 +363,7 @@ public final class PinyinLexicon {
             if row < 0 || model.unigram(next) < Self.minNextWordUnigram { continue }
             let found = dictionary.text(at: Int(row))
             guard found.count >= 2, found.unicodeScalars.allSatisfy({ (0x4E00...0x9FFF).contains($0.value) }), seen.insert(found).inserted else { continue }
-            result.append(Word(text: found, syllables: dictionary.syllables(at: Int(row)), id: next, trade: dictionary.isTrade(at: Int(row))))
+            result.append(Word(text: found, syllables: dictionary.syllables(at: Int(row)), id: next, trade: dictionary.isTrade(at: Int(row)), everyday: dictionary.isEveryday(at: Int(row))))
             if result.count >= limit { break }
         }
         return result
@@ -373,7 +375,7 @@ public final class PinyinLexicon {
         var hits: [(Float, Int, Word)] = dictionary.rows(textPrefix: text).compactMap { row in
             let found = dictionary.text(at: row)
             if found.count <= text.count { return nil }
-            return (score(row), row, Word(text: found, syllables: dictionary.syllables(at: row), id: dictionary.wordId(at: row), trade: dictionary.isTrade(at: row)))
+            return (score(row), row, Word(text: found, syllables: dictionary.syllables(at: row), id: dictionary.wordId(at: row), trade: dictionary.isTrade(at: row), everyday: dictionary.isEveryday(at: row)))
         }
         for item in built where item.text.count > text.count && item.text.hasPrefix(text) {
             hits.append((item.score, Int.max, Word(text: item.text, syllables: item.raw, id: -1, trade: false)))
@@ -516,7 +518,7 @@ public final class PinyinLexicon {
         let base = dictionary.score(at: hit)
         let known = learnedRows[hit]
         return Match(
-            word: Word(text: dictionary.text(at: hit), syllables: dictionary.syllables(at: hit), id: dictionary.wordId(at: hit), trade: dictionary.isTrade(at: hit)),
+            word: Word(text: dictionary.text(at: hit), syllables: dictionary.syllables(at: hit), id: dictionary.wordId(at: hit), trade: dictionary.isTrade(at: hit), everyday: dictionary.isEveryday(at: hit)),
             score: known?.score ?? base,
             learned: (known?.score ?? base) - base,
             uses: known?.uses ?? 0

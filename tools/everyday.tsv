@@ -1,0 +1,1759 @@
+吃饭	chi fan	600000
+睡觉	shui jiao	600000
+下班	xia ban	600000
+上班	shang ban	600000
+打车	da che	600000
+晚安	wan an	600000
+早安	zao an	600000
+开心	kai xin	600000
+明天	ming tian	600000
+今天	jin tian	600000
+昨天	zuo tian	600000
+后天	hou tian	600000
+在家	zai jia	600000
+到家	dao jia	600000
+回家	hui jia	600000
+出门	chu men	600000
+起床	qi chuang	600000
+洗澡	xi zao	600000
+做饭	zuo fan	600000
+买菜	mai cai	600000
+外卖	wai mai	600000
+奶茶	nai cha	600000
+火锅	huo guo	600000
+咖啡	ka fei	600000
+早餐	zao can	600000
+午饭	wu fan	600000
+晚饭	wan fan	600000
+夜宵	ye xiao	600000
+好吃	hao chi	600000
+好喝	hao he	600000
+好看	hao kan	600000
+好玩	hao wan	600000
+好听	hao ting	600000
+好累	hao lei	600000
+好困	hao kun	600000
+好烦	hao fan	600000
+好冷	hao leng	600000
+好热	hao re	600000
+好饿	hao e	600000
+好笑	hao xiao	600000
+喜欢	xi huan	600000
+讨厌	tao yan	600000
+想你	xiang ni	600000
+爱你	ai ni	600000
+抱抱	bao bao	20000
+宝贝	bao bei	600000
+老婆	lao po	600000
+老公	lao gong	600000
+爸爸	ba ba	600000
+妈妈	ma ma	600000
+爷爷	ye ye	20000
+奶奶	nai nai	600000
+哥哥	ge ge	600000
+姐姐	jie jie	600000
+弟弟	di di	600000
+妹妹	mei mei	600000
+孩子	hai zi	600000
+宝宝	bao bao	600000
+朋友	peng you	600000
+同学	tong xue	600000
+老师	lao shi	600000
+同事	tong shi	600000
+闺蜜	gui mi	600000
+兄弟	xiong di	600000
+周末	zhou mo	600000
+放假	fang jia	600000
+假期	jia qi	600000
+生日	sheng ri	600000
+快乐	kuai le	600000
+聚会	ju hui	600000
+聚餐	ju can	600000
+逛街	guang jie	20000
+超市	chao shi	600000
+商场	shang chang	600000
+电影	dian ying	600000
+追剧	zhui ju	600000
+游戏	you xi	600000
+音乐	yin yue	600000
+唱歌	chang ge	600000
+跑步	pao bu	600000
+健身	jian shen	600000
+减肥	jian fei	600000
+游泳	you yong	20000
+旅游	lv you	600000
+旅行	lv xing	600000
+拍照	pai zhao	600000
+照片	zhao pian	600000
+视频	shi pin	600000
+语音	yu yin	600000
+电话	dian hua	600000
+微信	wei xin	600000
+快递	kuai di	600000
+地铁	di tie	600000
+公交	gong jiao	600000
+高铁	gao tie	600000
+飞机	fei ji	600000
+机场	ji chang	600000
+堵车	du che	600000
+停车	ting che	600000
+开车	kai che	600000
+路上	lu shang	600000
+楼下	lou xia	600000
+门口	men kou	600000
+马上	ma shang	600000
+等我	deng wo	600000
+等你	deng ni	600000
+等等	deng deng	600000
+慢慢	man man	600000
+一起	yi qi	600000
+有空	you kong	600000
+没空	mei kong	600000
+忙吗	mang ma	20000
+在吗	zai ma	600000
+干嘛	gan ma	600000
+干啥	gan sha	600000
+咋了	za le	600000
+怎么	zen me	600000
+怎么样	zen me yang	600000
+怎么办	zen me ban	600000
+为什么	wei shen me	600000
+什么	shen me	600000
+哪里	na li	600000
+哪个	na ge	600000
+谁啊	shei a	600000
+好的	hao de	600000
+好吧	hao ba	600000
+好啊	hao a	600000
+可以	ke yi	600000
+不行	bu xing	600000
+不要	bu yao	600000
+不用	bu yong	600000
+不想	bu xiang	600000
+不会	bu hui	600000
+不能	bu neng	600000
+不错	bu cuo	600000
+没事	mei shi	600000
+没有	mei you	600000
+没关系	mei guan xi	600000
+不客气	bu ke qi	600000
+谢谢	xie xie	600000
+对不起	dui bu qi	600000
+抱歉	bao qian	600000
+哈哈	ha ha	600000
+哈哈哈	ha ha ha	600000
+嘻嘻	xi xi	20000
+呵呵	he he	600000
+嗯嗯	en en	600000
+哎呀	ai ya	600000
+天哪	tian na	600000
+真的	zhen de	600000
+真的吗	zhen de ma	600000
+假的	jia de	20000
+厉害	li hai	600000
+加油	jia you	600000
+辛苦	xin ku	600000
+恭喜	gong xi	600000
+早点	zao dian	600000
+休息	xiu xi	600000
+熬夜	ao ye	600000
+失眠	shi mian	600000
+加班	jia ban	600000
+摸鱼	mo yu	600000
+请假	qing jia	600000
+工资	gong zi	600000
+作业	zuo ye	600000
+考试	kao shi	600000
+上课	shang ke	600000
+下课	xia ke	600000
+放学	fang xue	600000
+学校	xue xiao	600000
+感冒	gan mao	600000
+发烧	fa shao	600000
+咳嗽	ke sou	600000
+头疼	tou teng	600000
+肚子	du zi	600000
+医院	yi yuan	600000
+吃药	chi yao	600000
+多喝水	duo he shui	600000
+下雨	xia yu	600000
+下雪	xia xue	20000
+天气	tian qi	600000
+太阳	tai yang	600000
+衣服	yi fu	600000
+鞋子	xie zi	600000
+裤子	ku zi	600000
+裙子	qun zi	600000
+包包	bao bao	20000
+化妆	hua zhuang	600000
+口红	kou hong	600000
+面膜	mian mo	20000
+头发	tou fa	600000
+红包	hong bao	600000
+转账	zhuan zhang	600000
+多少	duo shao	600000
+便宜	pian yi	600000
+太贵	tai gui	600000
+贵吗	gui ma	20000
+好贵	hao gui	600000
+划算	hua suan	600000
+淘宝	tao bao	600000
+抖音	dou yin	600000
+京东	jing dong	20000
+美团	mei tuan	600000
+朋友圈	peng you quan	600000
+群里	qun li	600000
+发我	fa wo	600000
+发你	fa ni	600000
+给我	gei wo	600000
+给你	gei ni	600000
+告诉	gao su	600000
+知道	zhi dao	600000
+知道了	zhi dao le	600000
+记得	ji de	600000
+忘了	wang le	600000
+觉得	jue de	600000
+感觉	gan jue	600000
+应该	ying gai	600000
+可能	ke neng	600000
+估计	gu ji	600000
+随便	sui bian	600000
+都行	dou xing	600000
+都可以	dou ke yi	600000
+无聊	wu liao	600000
+无语	wu yu	600000
+生气	sheng qi	600000
+难过	nan guo	600000
+伤心	shang xin	600000
+害怕	hai pa	600000
+担心	dan xin	600000
+紧张	jin zhang	600000
+舒服	shu fu	600000
+难受	nan shou	600000
+着急	zhao ji	600000
+幸福	xing fu	600000
+感动	gan dong	600000
+尴尬	gan ga	600000
+羡慕	xian mu	600000
+吐槽	tu cao	600000
+吃瓜	chi gua	600000
+躺平	tang ping	600000
+离谱	li pu	600000
+狗狗	gou gou	600000
+猫咪	mao mi	20000
+水果	shui guo	600000
+苹果	ping guo	600000
+西瓜	xi gua	600000
+蛋糕	dan gao	600000
+零食	ling shi	600000
+啤酒	pi jiu	600000
+喝酒	he jiu	600000
+喝水	he shui	600000
+喝茶	he cha	600000
+烧烤	shao kao	600000
+饺子	jiao zi	600000
+面条	mian tiao	600000
+米饭	mi fan	600000
+包子	bao zi	600000
+鸡蛋	ji dan	600000
+牛奶	niu nai	600000
+手机	shou ji	600000
+充电	chong dian	600000
+没电	mei dian	600000
+关机	guan ji	20000
+静音	jing yin	600000
+房间	fang jian	600000
+厕所	ce suo	600000
+厨房	chu fang	600000
+打扫	da sao	600000
+洗衣服	xi yi fu	600000
+睡着	shui zhao	600000
+睡了	shui le	600000
+醒了	xing le	600000
+起来	qi lai	600000
+到了	dao le	600000
+走了	zou le	600000
+来了	lai le	600000
+出发	chu fa	600000
+回来	hui lai	600000
+过来	guo lai	600000
+过去	guo qu	600000
+等会	deng hui	600000
+待会	dai hui	600000
+刚才	gang cai	600000
+现在	xian zai	600000
+晚上	wan shang	600000
+早上	zao shang	600000
+中午	zhong wu	600000
+下午	xia wu	600000
+昨晚	zuo wan	600000
+今晚	jin wan	600000
+明早	ming zao	600000
+周一	zhou yi	20000
+周二	zhou er	20000
+周三	zhou san	20000
+周四	zhou si	20000
+周五	zhou wu	20000
+周六	zhou liu	20000
+周日	zhou ri	20000
+下周	xia zhou	20000
+上周	shang zhou	600000
+新年	xin nian	600000
+春节	chun jie	600000
+过年	guo nian	600000
+圣诞	sheng dan	600000
+国庆	guo qing	600000
+中秋	zhong qiu	600000
+打电话	da dian hua	600000
+在干嘛	zai gan ma	600000
+好不好	hao bu hao	600000
+是不是	shi bu shi	600000
+有没有	you mei you	600000
+要不要	yao bu yao	600000
+能不能	neng bu neng	600000
+可不可以	ke bu ke yi	600000
+对不对	dui bu dui	600000
+睡觉了	shui jiao le	600000
+吃饭了	chi fan le	600000
+下班了	xia ban le	600000
+到家了	dao jia le	600000
+出门了	chu men le	600000
+起床了	qi chuang le	600000
+回家了	hui jia le	600000
+吃了吗	chi le ma	600000
+睡了吗	shui le ma	600000
+到了吗	dao le ma	600000
+好了吗	hao le ma	600000
+在家吗	zai jia ma	600000
+在哪里	zai na li	600000
+在哪儿	zai na er	600000
+去哪里	qu na li	600000
+去哪了	qu na le	600000
+吃什么	chi shen me	600000
+干什么	gan shen me	600000
+怎么了	zen me le	600000
+为啥	wei sha	600000
+没问题	mei wen ti	600000
+不知道	bu zhi dao	600000
+太好了	tai hao le	600000
+太累了	tai lei le	600000
+好无聊	hao wu liao	600000
+想吃	xiang chi	600000
+想睡觉	xiang shui jiao	600000
+不好意思	bu hao yi si	600000
+生日快乐	sheng ri kuai le	600000
+新年快乐	xin nian kuai le	600000
+早点睡	zao dian shui	600000
+明天见	ming tian jian	600000
+一会儿	yi hui er	600000
+等一下	deng yi xia	600000
+看电影	kan dian ying	600000
+打游戏	da you xi	600000
+带孩子	dai hai zi	600000
+你吃了吗	ni chi le ma	600000
+吃饭了吗	chi fan le ma	600000
+下班了吗	xia ban le ma	600000
+你在哪	ni zai na	600000
+我在家	wo zai jia	600000
+我到了	wo dao le	600000
+在路上	zai lu shang	600000
+我在路上	wo zai lu shang	600000
+我想你	wo xiang ni	600000
+我爱你	wo ai ni	600000
+早饭	zao fan	20000
+午餐	wu can	20000
+晚餐	wan can	20000
+下午茶	xia wu cha	20000
+宵夜	xiao ye	20000
+点外卖	dian wai mai	20000
+外卖小哥	wai mai xiao ge	20000
+外卖到了	wai mai dao le	20000
+螺蛳粉	luo si fen	20000
+酸辣粉	suan la fen	20000
+麻辣烫	ma la tang	20000
+麻辣香锅	ma la xiang guo	20000
+烤冷面	kao leng mian	20000
+煎饼果子	jian bing guo zi	20000
+手抓饼	shou zhua bing	20000
+肉夹馍	rou jia mo	20000
+凉皮	liang pi	20000
+烤串	kao chuan	20000
+撸串	lu chuan	20000
+烤肉	kao rou	20000
+烤鱼	kao yu	20000
+烤鸭	kao ya	20000
+小龙虾	xiao long xia	20000
+酸菜鱼	suan cai yu	20000
+水煮鱼	shui zhu yu	20000
+水煮肉片	shui zhu rou pian	20000
+红烧肉	hong shao rou	20000
+糖醋排骨	tang cu pai gu	20000
+宫保鸡丁	gong bao ji ding	20000
+鱼香肉丝	yu xiang rou si	20000
+番茄炒蛋	fan qie chao dan	20000
+西红柿鸡蛋面	xi hong shi ji dan mian	20000
+蛋炒饭	dan chao fan	20000
+炒饭	chao fan	20000
+炒面	chao mian	20000
+拌面	ban mian	20000
+拉面	la mian	20000
+牛肉面	niu rou mian	20000
+米线	mi xian	20000
+米粉	mi fen	20000
+过桥米线	guo qiao mi xian	20000
+重庆小面	chong qing xiao mian	20000
+热干面	re gan mian	20000
+炸酱面	zha jiang mian	20000
+黄焖鸡	huang men ji	20000
+盖浇饭	gai jiao fan	20000
+煲仔饭	bao zai fan	20000
+寿司	shou si	20000
+刺身	ci shen	20000
+披萨	pi sa	20000
+汉堡	han bao	20000
+薯条	shu tiao	20000
+炸鸡	zha ji	20000
+鸡翅	ji chi	20000
+鸡腿	ji tui	20000
+鸡排	ji pai	20000
+沙拉	sha la	20000
+三明治	san ming zhi	20000
+意面	yi mian	20000
+牛排	niu pai	20000
+自助餐	zi zhu can	20000
+小笼包	xiao long bao	20000
+生煎包	sheng jian bao	20000
+煎饺	jian jiao	20000
+蒸饺	zheng jiao	20000
+馄饨	hun tun	20000
+抄手	chao shou	20000
+汤圆	tang yuan	20000
+粽子	zong zi	20000
+月饼	yue bing	20000
+豆浆	dou jiang	20000
+油条	you tiao	20000
+茶叶蛋	cha ye dan	20000
+皮蛋瘦肉粥	pi dan shou rou zhou	20000
+小米粥	xiao mi zhou	20000
+冒菜	mao cai	20000
+串串	chuan chuan	20000
+钵钵鸡	bo bo ji	20000
+串串香	chuan chuan xiang	20000
+毛肚	mao du	20000
+鸭血	ya xie	20000
+鸭血	ya xue	20000
+肥牛	fei niu	20000
+虾滑	xia hua	20000
+丸子	wan zi	20000
+土豆丝	tu dou si	20000
+青椒肉丝	qing jiao rou si	20000
+地三鲜	de san xian	20000
+回锅肉	hui guo rou	20000
+麻婆豆腐	ma po dou fu	20000
+臭豆腐	chou dou fu	20000
+豆腐脑	dou fu nao	20000
+凉菜	liang cai	20000
+凉拌黄瓜	liang ban huang gua	20000
+拍黄瓜	pai huang gua	20000
+火锅底料	huo guo di liao	20000
+老干妈	lao gan ma	20000
+泡面	pao mian	20000
+方便面	fang bian mian	20000
+火腿肠	huo tui chang	20000
+自热火锅	zi re huo guo	20000
+速冻水饺	su dong shui jiao	20000
+预制菜	yu zhi cai	20000
+家常菜	jia chang cai	20000
+剩菜	sheng cai	20000
+剩饭	sheng fan	20000
+拿铁	na tie	20000
+冰美式	bing mei shi	20000
+美式咖啡	mei shi ka fei	20000
+生椰拿铁	sheng ye na tie	20000
+卡布奇诺	ka bu qi nuo	20000
+摩卡	mo ka	20000
+浓缩咖啡	nong suo ka fei	20000
+瑞幸	rui xing	20000
+星巴克	xing ba ke	20000
+喜茶	xi cha	20000
+奈雪	nai xue	20000
+蜜雪冰城	mi xue bing cheng	20000
+茶百道	cha bai dao	20000
+古茗	gu ming	20000
+霸王茶姬	ba wang cha ji	20000
+珍珠奶茶	zhen zhu nai cha	20000
+杨枝甘露	yang zhi gan lu	20000
+柠檬茶	ning meng cha	20000
+柠檬水	ning meng shui	20000
+果汁	guo zhi	20000
+橙汁	cheng zhi	20000
+可乐	ke le	20000
+雪碧	xue bi	20000
+酸奶	suan nai	20000
+冰淇淋	bing qi lin	20000
+雪糕	xue gao	20000
+冰棍	bing gun	20000
+少糖	shao tang	20000
+无糖	wu tang	20000
+半糖	ban tang	20000
+全糖	quan tang	20000
+去冰	qu bing	20000
+少冰	shao bing	20000
+常温	chang wen	20000
+加冰	jia bing	20000
+白酒	bai jiu	20000
+红酒	hong jiu	20000
+干杯	gan bei	20000
+喝多了	he duo le	20000
+喝醉了	he zui le	20000
+薯片	shu pian	20000
+辣条	la tiao	20000
+瓜子	gua zi	20000
+坚果	jian guo	20000
+巧克力	qiao ke li	20000
+饼干	bing gan	20000
+面包	mian bao	20000
+吐司	tu si	20000
+蛋挞	dan ta	20000
+泡芙	pao fu	20000
+甜品	tian pin	20000
+甜点	tian dian	20000
+小蛋糕	xiao dan gao	20000
+生日蛋糕	sheng ri dan gao	20000
+糖果	tang guo	20000
+口香糖	kou xiang tang	20000
+香蕉	xiang jiao	20000
+草莓	cao mei	20000
+葡萄	pu tao	20000
+橙子	cheng zi	20000
+橘子	ju zi	20000
+桃子	tao zi	20000
+芒果	mang guo	20000
+榴莲	liu lian	20000
+樱桃	ying tao	20000
+车厘子	che li zi	20000
+蓝莓	lan mei	20000
+菠萝	bo luo	20000
+哈密瓜	ha mi gua	20000
+火龙果	huo long guo	20000
+猕猴桃	mi hou tao	20000
+荔枝	li zhi	20000
+龙眼	long yan	20000
+山竹	shan zhu	20000
+柚子	you zi	20000
+梨子	li zi	20000
+有点饿	you dian e	20000
+饿死了	e si le	20000
+吃饱了	chi bao le	20000
+吃撑了	chi cheng le	20000
+好香啊	hao xiang a	20000
+真香	zhen xiang	20000
+干饭	gan fan	20000
+干饭人	gan fan ren	20000
+吃货	chi huo	20000
+减脂餐	jian zhi can	20000
+饿不饿	e bu e	20000
+吃点啥	chi dian sha	20000
+吃啥	chi sha	20000
+随便吃点	sui bian chi dian	20000
+吃过了	chi guo le	20000
+还没吃	hai mei chi	20000
+没吃饭	mei chi fan	20000
+一起吃饭	yi qi chi fan	20000
+出来吃饭	chu lai chi fan	20000
+请你吃饭	qing ni chi fan	20000
+我请客	wo qing ke	20000
+我来做饭	wo lai zuo fan	20000
+做好饭了	zuo hao fan le	20000
+饭好了	fan hao le	20000
+点菜	dian cai	20000
+买单	mai dan	20000
+打包	da bao	20000
+忌口	ji kou	20000
+不吃辣	bu chi la	20000
+微辣	wei la	20000
+中辣	zhong la	20000
+特辣	te la	20000
+不要香菜	bu yao xiang cai	20000
+香菜	xiang cai	20000
+加辣	jia la	20000
+早高峰	zao gao feng	20000
+晚高峰	wan gao feng	20000
+地铁口	di tie kou	20000
+地铁站	di tie zhan	20000
+公交站	gong jiao zhan	20000
+公交车	gong jiao che	20000
+高铁站	gao tie zhan	20000
+火车站	huo che zhan	20000
+高铁票	gao tie piao	20000
+火车票	huo che piao	20000
+机票	ji piao	20000
+车票	che piao	20000
+门票	men piao	20000
+抢票	qiang piao	20000
+买票	mai piao	20000
+退票	tui piao	20000
+改签	gai qian	20000
+安检	an jian	20000
+登机	deng ji	20000
+登机牌	deng ji pai	20000
+行李	xing li	20000
+行李箱	xing li xiang	20000
+托运	tuo yun	20000
+晚点	wan dian	20000
+延误	yan wu	20000
+候车室	hou che shi	20000
+出站口	chu zhan kou	20000
+进站口	jin zhan kou	20000
+检票口	jian piao kou	20000
+网约车	wang yue che	20000
+出租车	chu zu che	20000
+拼车	pin che	20000
+顺风车	shun feng che	20000
+共享单车	gong xiang dan che	20000
+电动车	dian dong che	20000
+自行车	zi xing che	20000
+摩托车	mo tuo che	20000
+骑车	qi che	20000
+骑电动车	qi dian dong che	20000
+停车场	ting che chang	20000
+停车位	ting che wei	20000
+找车位	zhao che wei	20000
+倒车	dao che	20000
+加油站	jia you zhan	20000
+充电桩	chong dian zhuang	20000
+导航	dao hang	20000
+红绿灯	hong lv deng	20000
+限行	xian xing	20000
+违章	wei zhang	20000
+罚单	fa dan	20000
+驾照	jia zhao	20000
+考驾照	kao jia zhao	20000
+科目二	ke mu er	20000
+科目三	ke mu san	20000
+堵死了	du si le	20000
+堵在路上	du zai lu shang	20000
+在车上	zai che shang	20000
+上车了	shang che le	20000
+下车了	xia che le	20000
+快到了	kuai dao le	20000
+我到楼下了	wo dao lou xia le	20000
+到楼下了	dao lou xia le	20000
+我出发了	wo chu fa le	20000
+我出门了	wo chu men le	20000
+马上到	ma shang dao	20000
+十分钟到	shi fen zhong dao	20000
+迟到了	chi dao le	20000
+要迟到了	yao chi dao le	20000
+别迟到	bie chi dao	20000
+路上小心	lu shang xiao xin	20000
+注意安全	zhu yi an quan	20000
+一路平安	yi lu ping an	20000
+一路顺风	yi lu shun feng	20000
+到了说一声	dao le shuo yi sheng	20000
+到了告诉我	dao le gao su wo	20000
+发个定位	fa ge ding wei	20000
+发定位	fa ding wei	20000
+共享位置	gong xiang wei zhi	20000
+接我	jie wo	20000
+接你	jie ni	20000
+来接我	lai jie wo	20000
+去接你	qu jie ni	20000
+送你	song ni	20000
+送我	song wo	20000
+顺路	shun lu	20000
+掉头	diao tou	20000
+走错了	zou cuo le	20000
+迷路了	mi lu le	20000
+民宿	min su	20000
+酒店	jiu dian	20000
+自驾游	zi jia you	20000
+露营	lu ying	20000
+爬山	pa shan	20000
+徒步	tu bu	20000
+滑雪	hua xue	20000
+滑冰	hua bing	20000
+海边	hai bian	20000
+沙滩	sha tan	20000
+看海	kan hai	20000
+看日出	kan ri chu	20000
+看日落	kan ri luo	20000
+泡温泉	pao wen quan	20000
+温泉	wen quan	20000
+古镇	gu zhen	20000
+景点	jing dian	20000
+打卡	da ka	20000
+网红店	wang hong dian	20000
+旅游攻略	lv you gong lve	20000
+跟团	gen tuan	20000
+自由行	zi you xing	20000
+签证	qian zheng	20000
+护照	hu zhao	20000
+出国	chu guo	20000
+订酒店	ding jiu dian	20000
+订机票	ding ji piao	20000
+民宿老板	min su lao ban	20000
+游乐园	you le yuan	20000
+迪士尼	di shi ni	20000
+环球影城	huan qiu ying cheng	20000
+动物园	dong wu yuan	20000
+海洋馆	hai yang guan	20000
+博物馆	bo wu guan	20000
+美术馆	mei shu guan	20000
+演唱会	yan chang hui	20000
+音乐节	yin yue jie	20000
+脱口秀	tuo kou xiu	20000
+话剧	hua ju	20000
+剧本杀	ju ben sha	20000
+密室逃脱	mi shi tao tuo	20000
+狼人杀	lang ren sha	20000
+桌游	zhuo you	20000
+电玩城	dian wan cheng	20000
+抓娃娃	zhua wa wa	20000
+蹦迪	beng di	20000
+唱歌去	chang ge qu	20000
+轰趴	hong pa	20000
+台球	tai qiu	20000
+保龄球	bao ling qiu	20000
+羽毛球	yu mao qiu	20000
+乒乓球	ping pang qiu	20000
+篮球	lan qiu	20000
+足球	zu qiu	20000
+网球	wang qiu	20000
+瑜伽	yu jia	20000
+普拉提	pu la ti	20000
+健身房	jian shen fang	20000
+私教	si jiao	20000
+撸铁	lu tie	20000
+有氧	you yang	20000
+深蹲	shen dun	20000
+俯卧撑	fu wo cheng	20000
+平板支撑	ping ban zhi cheng	20000
+引体向上	yin ti xiang shang	20000
+跳绳	tiao sheng	20000
+广场舞	guang chang wu	20000
+夜跑	ye pao	20000
+晨跑	chen pao	20000
+散步	san bu	20000
+遛弯	liu wan	20000
+遛狗	liu gou	20000
+遛娃	liu wa	20000
+钓鱼	diao yu	20000
+骑行	qi xing	20000
+跳舞	tiao wu	20000
+打麻将	da ma jiang	20000
+斗地主	dou di zhu	20000
+打牌	da pai	20000
+下棋	xia qi	20000
+刷剧	shua ju	20000
+刷视频	shua shi pin	20000
+刷手机	shua shou ji	20000
+看剧	kan ju	20000
+看综艺	kan zong yi	20000
+综艺	zong yi	20000
+韩剧	han ju	20000
+美剧	mei ju	20000
+日剧	ri ju	20000
+动漫	dong man	20000
+漫画	man hua	20000
+小说	xiao shuo	20000
+看小说	kan xiao shuo	20000
+听歌	ting ge	20000
+电视剧	dian shi ju	20000
+电影院	dian ying yuan	20000
+电影票	dian ying piao	20000
+爆米花	bao mi hua	20000
+剧透	ju tou	20000
+大结局	da jie ju	20000
+好看吗	hao kan ma	20000
+好玩吗	hao wan ma	20000
+打王者	da wang zhe	20000
+王者荣耀	wang zhe rong yao	20000
+吃鸡	chi ji	20000
+开黑	kai hei	20000
+上分	shang fen	20000
+掉线	diao xian	20000
+组队	zu dui	20000
+队友	dui you	20000
+坑队友	keng dui you	20000
+上号	shang hao	20000
+下线	xia xian	20000
+氪金	ke jin	20000
+抽卡	chou ka	20000
+皮肤	pi fu	20000
+原神	yuan shen	20000
+蛋仔派对	dan zai pai dui	20000
+爸妈	ba ma	20000
+我爸	wo ba	20000
+我妈	wo ma	20000
+老爸	lao ba	20000
+老妈	lao ma	20000
+外公	wai gong	20000
+外婆	wai po	20000
+姥姥	lao lao	20000
+姥爷	lao ye	20000
+舅舅	jiu jiu	20000
+舅妈	jiu ma	20000
+姑姑	gu gu	20000
+姑父	gu fu	20000
+叔叔	shu shu	20000
+婶婶	shen shen	20000
+阿姨	a yi	20000
+小姨	xiao yi	20000
+姨妈	yi ma	20000
+表哥	biao ge	20000
+表姐	biao jie	20000
+表弟	biao di	20000
+表妹	biao mei	20000
+堂哥	tang ge	20000
+堂姐	tang jie	20000
+堂弟	tang di	20000
+堂妹	tang mei	20000
+嫂子	sao zi	20000
+姐夫	jie fu	20000
+妹夫	mei fu	20000
+弟妹	di mei	20000
+婆婆	po po	20000
+公公	gong gong	20000
+岳父	yue fu	20000
+岳母	yue mu	20000
+丈母娘	zhang mu niang	20000
+儿子	er zi	20000
+女儿	nv er	20000
+闺女	gui nv	20000
+侄子	zhi zi	20000
+侄女	zhi nv	20000
+外甥	wai sheng	20000
+孙子	sun zi	20000
+孙女	sun nv	20000
+小孩	xiao hai	20000
+小朋友	xiao peng you	20000
+亲戚	qin qi	20000
+邻居	lin ju	20000
+室友	shi you	20000
+舍友	she you	20000
+男朋友	nan peng you	20000
+女朋友	nv peng you	20000
+男友	nan you	20000
+女友	nv you	20000
+前任	qian ren	20000
+对象	dui xiang	20000
+相亲	xiang qin	20000
+恋爱	lian ai	20000
+谈恋爱	tan lian ai	20000
+脱单	tuo dan	20000
+单身狗	dan shen gou	20000
+分手	fen shou	20000
+分手了	fen shou le	20000
+吵架	chao jia	20000
+和好	he hao	20000
+复合	fu he	20000
+表白	biao bai	20000
+约会	yue hui	20000
+求婚	qiu hun	20000
+订婚	ding hun	20000
+结婚	jie hun	20000
+婚礼	hun li	20000
+离婚	li hun	20000
+怀孕	huai yun	20000
+生孩子	sheng hai zi	20000
+二胎	er tai	20000
+坐月子	zuo yue zi	20000
+奶粉	nai fen	20000
+尿不湿	niao bu shi	20000
+纸尿裤	zhi niao ku	20000
+辅食	fu shi	20000
+哄睡	hong shui	20000
+哄孩子	hong hai zi	20000
+接孩子	jie hai zi	20000
+送孩子	song hai zi	20000
+带娃	dai wa	20000
+幼儿园	you er yuan	20000
+小学	xiao xue	20000
+初中	chu zhong	20000
+高中	gao zhong	20000
+大学	da xue	20000
+家长群	jia zhang qun	20000
+家长会	jia zhang hui	20000
+开家长会	kai jia zhang hui	20000
+辅导作业	fu dao zuo ye	20000
+写作业	xie zuo ye	20000
+辅导班	fu dao ban	20000
+补习班	bu xi ban	20000
+兴趣班	xing qu ban	20000
+暑假	shu jia	20000
+寒假	han jia	20000
+开学	kai xue	20000
+开学了	kai xue le	20000
+放暑假	fang shu jia	20000
+放寒假	fang han jia	20000
+期末考试	qi mo kao shi	20000
+期中考试	qi zhong kao shi	20000
+考研	kao yan	20000
+考公	kao gong	20000
+高考	gao kao	20000
+中考	zhong kao	20000
+四六级	si liu ji	20000
+毕业	bi ye	20000
+毕业了	bi ye le	20000
+论文	lun wen	20000
+答辩	da bian	20000
+挂科	gua ke	20000
+逃课	tao ke	20000
+点名	dian ming	20000
+食堂	shi tang	20000
+宿舍	su she	20000
+图书馆	tu shu guan	20000
+网课	wang ke	20000
+成绩	cheng ji	20000
+分数	fen shu	20000
+及格	ji ge	20000
+满分	man fen	20000
+早八	zao ba	20000
+铲屎官	chan shi guan	20000
+撸猫	lu mao	20000
+猫粮	mao liang	20000
+狗粮	gou liang	20000
+猫砂	mao sha	20000
+猫砂盆	mao sha pen	20000
+逗猫棒	dou mao bang	20000
+小猫	xiao mao	20000
+小狗	xiao gou	20000
+猫猫	mao mao	20000
+狗子	gou zi	20000
+金毛	jin mao	20000
+哈士奇	ha shi qi	20000
+柯基	ke ji	20000
+泰迪	tai di	20000
+布偶猫	bu ou mao	20000
+橘猫	ju mao	20000
+宠物店	chong wu dian	20000
+宠物医院	chong wu yi yuan	20000
+打疫苗	da yi miao	20000
+绝育	jue yu	20000
+掉毛	diao mao	20000
+挂号	gua hao	20000
+看病	kan bing	20000
+看医生	kan yi sheng	20000
+体检	ti jian	20000
+抽血	chou xie	20000
+抽血	chou xue	20000
+打针	da zhen	20000
+输液	shu ye	20000
+住院	zhu yuan	20000
+出院	chu yuan	20000
+手术	shou shu	20000
+急诊	ji zhen	20000
+药店	yao dian	20000
+感冒药	gan mao yao	20000
+布洛芬	bu luo fen	20000
+退烧药	tui shao yao	20000
+创可贴	chuang ke tie	20000
+口罩	kou zhao	20000
+过敏	guo min	20000
+鼻炎	bi yan	20000
+流鼻涕	liu bi ti	20000
+打喷嚏	da pen ti	20000
+嗓子疼	sang zi teng	20000
+喉咙痛	hou long tong	20000
+肚子疼	du zi teng	20000
+胃疼	wei teng	20000
+拉肚子	la du zi	20000
+牙疼	ya teng	20000
+牙医	ya yi	20000
+拔牙	ba ya	20000
+智齿	zhi chi	20000
+头晕	tou yun	20000
+腰疼	yao teng	20000
+腰酸背痛	yao suan bei tong	20000
+发炎	fa yan	20000
+发烧了	fa shao le	20000
+感冒了	gan mao le	20000
+咳嗽了	ke sou le	20000
+退烧了	tui shao le	20000
+好点了吗	hao dian le ma	20000
+好些了吗	hao xie le ma	20000
+近视	jin shi	20000
+眼药水	yan yao shui	20000
+痘痘	dou dou	20000
+长痘	zhang dou	20000
+脱发	tuo fa	20000
+掉头发	diao tou fa	20000
+黑眼圈	hei yan quan	20000
+大姨妈	da yi ma	20000
+痛经	tong jing	20000
+红糖水	hong tang shui	20000
+热水袋	re shui dai	20000
+暖宝宝	nuan bao bao	20000
+维生素	wei sheng su	20000
+按摩	an mo	20000
+泡脚	pao jiao	20000
+早睡早起	zao shui zao qi	20000
+多喝热水	duo he re shui	20000
+注意身体	zhu yi shen ti	20000
+照顾好自己	zhao gu hao zi ji	20000
+别太累了	bie tai lei le	20000
+好好休息	hao hao xiu xi	20000
+早日康复	zao ri kang fu	20000
+短视频	duan shi pin	20000
+直播间	zhi bo jian	20000
+看直播	kan zhi bo	20000
+小红书	xiao hong shu	20000
+哔哩哔哩	bi li bi li	20000
+快手	kuai shou	20000
+拼多多	pin duo duo	20000
+支付宝	zhi fu bao	20000
+花呗	hua bei	20000
+余额宝	yu e bao	20000
+滴滴	di di	20000
+高德地图	gao de di tu	20000
+百度地图	bai du di tu	20000
+大众点评	da zhong dian ping	20000
+闲鱼	xian yu	20000
+得物	de wu	20000
+盒马	he ma	20000
+山姆	shan mu	20000
+饿了么	e le me	20000
+优惠券	you hui quan	20000
+满减	man jian	20000
+凑单	cou dan	20000
+秒杀	miao sha	20000
+包邮	bao you	20000
+退货	tui huo	20000
+换货	huan huo	20000
+退换货	tui huan huo	20000
+好评	hao ping	20000
+差评	cha ping	20000
+种草	zhong cao	20000
+拔草	ba cao	20000
+剁手	duo shou	20000
+购物车	gou wu che	20000
+双十一	shuang shi yi	20000
+双十二	shuang shi er	20000
+打折	da zhe	20000
+打折吗	da zhe ma	20000
+有货吗	you huo ma	20000
+还有吗	hai you ma	20000
+多少钱啊	duo shao qian a	20000
+能便宜点吗	neng pian yi dian ma	20000
+便宜点	pian yi dian	20000
+太贵了	tai gui le	20000
+好便宜	hao pian yi	20000
+性价比	xing jia bi	20000
+代购	dai gou	20000
+快递到了	kuai di dao le	20000
+取快递	qu kuai di	20000
+拿快递	na kuai di	20000
+寄快递	ji kuai di	20000
+驿站	yi zhan	20000
+菜鸟驿站	cai niao yi zhan	20000
+取件码	qu jian ma	20000
+快递柜	kuai di gui	20000
+丰巢	feng chao	20000
+放门口	fang men kou	20000
+放前台	fang qian tai	20000
+签收	qian shou	20000
+手机壳	shou ji ke	20000
+手机膜	shou ji mo	20000
+钢化膜	gang hua mo	20000
+充电宝	chong dian bao	20000
+充电器	chong dian qi	20000
+数据线	shu ju xian	20000
+蓝牙耳机	lan ya er ji	20000
+耳机	er ji	20000
+平板	ping ban	20000
+笔记本电脑	bi ji ben dian nao	20000
+键盘	jian pan	20000
+鼠标	shu biao	20000
+没信号	mei xin hao	20000
+没流量	mei liu liang	20000
+流量	liu liang	20000
+话费	hua fei	20000
+充话费	chong hua fei	20000
+连不上	lian bu shang	20000
+密码多少	mi ma duo shao	20000
+无线密码	wu xian mi ma	20000
+重启	chong qi	20000
+死机	si ji	20000
+卡死了	ka si le	20000
+闪退	shan tui	20000
+截图	jie tu	20000
+录屏	lu ping	20000
+表情包	biao qing bao	20000
+发朋友圈	fa peng you quan	20000
+点赞	dian zan	20000
+评论	ping lun	20000
+转发	zhuan fa	20000
+收藏	shou cang	20000
+拉黑	la hei	20000
+删了	shan le	20000
+屏蔽	ping bi	20000
+加微信	jia wei xin	20000
+加好友	jia hao you	20000
+扫码	sao ma	20000
+扫一扫	sao yi sao	20000
+二维码	er wei ma	20000
+打语音	da yu yin	20000
+开视频	kai shi pin	20000
+视频通话	shi pin tong hua	20000
+接电话	jie dian hua	20000
+没听到	mei ting dao	20000
+没看到	mei kan dao	20000
+没接到	mei jie dao	20000
+刚看到	gang kan dao	20000
+已读不回	yi du bu hui	20000
+秒回	miao hui	20000
+撤回	che hui	20000
+发错了	fa cuo le	20000
+群聊	qun liao	20000
+拉群	la qun	20000
+退群	tui qun	20000
+私聊	si liao	20000
+潜水	qian shui	20000
+卫衣	wei yi	20000
+外套	wai tao	20000
+羽绒服	yu rong fu	20000
+毛衣	mao yi	20000
+衬衫	chen shan	20000
+牛仔裤	niu zai ku	20000
+短裤	duan ku	20000
+短袖	duan xiu	20000
+长袖	chang xiu	20000
+连衣裙	lian yi qun	20000
+半身裙	ban shen qun	20000
+睡衣	shui yi	20000
+内衣	nei yi	20000
+袜子	wa zi	20000
+运动鞋	yun dong xie	20000
+高跟鞋	gao gen xie	20000
+拖鞋	tuo xie	20000
+凉鞋	liang xie	20000
+靴子	xue zi	20000
+帽子	mao zi	20000
+围巾	wei jin	20000
+手套	shou tao	20000
+项链	xiang lian	20000
+耳环	er huan	20000
+手链	shou lian	20000
+戒指	jie zhi	20000
+手表	shou biao	20000
+眼镜	yan jing	20000
+墨镜	mo jing	20000
+防晒霜	fang shai shuang	20000
+防晒	fang shai	20000
+粉底液	fen di ye	20000
+眼影	yan ying	20000
+眼线	yan xian	20000
+睫毛膏	jie mao gao	20000
+腮红	sai hong	20000
+卸妆	xie zhuang	20000
+护肤	hu fu	20000
+护肤品	hu fu pin	20000
+洗面奶	xi mian nai	20000
+爽肤水	shuang fu shui	20000
+精华	jing hua	20000
+眼霜	yan shuang	20000
+美甲	mei jia	20000
+美容	mei rong	20000
+理发	li fa	20000
+剪头发	jian tou fa	20000
+剪头	jian tou	20000
+染发	ran fa	20000
+烫头	tang tou	20000
+发型	fa xing	20000
+发型师	fa xing shi	20000
+身材	shen cai	20000
+显瘦	xian shou	20000
+显白	xian bai	20000
+穿搭	chuan da	20000
+尺码	chi ma	20000
+大一码	da yi ma	20000
+小一码	xiao yi ma	20000
+合身	he shen	20000
+退了吧	tui le ba	20000
+打扫卫生	da sao wei sheng	20000
+拖地	tuo di	20000
+扫地	sao di	20000
+洗碗	xi wan	20000
+洗衣机	xi yi ji	20000
+晾衣服	liang yi fu	20000
+收衣服	shou yi fu	20000
+叠被子	die bei zi	20000
+换床单	huan chuang dan	20000
+倒垃圾	dao la ji	20000
+扔垃圾	reng la ji	20000
+垃圾分类	la ji fen lei	20000
+扫地机器人	sao di ji qi ren	20000
+洗碗机	xi wan ji	20000
+冰箱	bing xiang	20000
+空调	kong tiao	20000
+开空调	kai kong tiao	20000
+暖气	nuan qi	20000
+热水器	re shui qi	20000
+微波炉	wei bo lu	20000
+电饭煲	dian fan bao	20000
+空气炸锅	kong qi zha guo	20000
+吹风机	chui feng ji	20000
+电风扇	dian feng shan	20000
+加湿器	jia shi qi	20000
+沙发	sha fa	20000
+床上	chuang shang	20000
+被子	bei zi	20000
+枕头	zhen tou	20000
+床单	chuang dan	20000
+毛巾	mao jin	20000
+牙刷	ya shua	20000
+牙膏	ya gao	20000
+洗发水	xi fa shui	20000
+沐浴露	mu yu lu	20000
+纸巾	zhi jin	20000
+卫生纸	wei sheng zhi	20000
+湿巾	shi jin	20000
+洗衣液	xi yi ye	20000
+垃圾袋	la ji dai	20000
+插座	cha zuo	20000
+停电	ting dian	20000
+停水	ting shui	20000
+漏水	lou shui	20000
+修水管	xiu shui guan	20000
+物业	wu ye	20000
+物业费	wu ye fei	20000
+水电费	shui dian fei	20000
+房租	fang zu	20000
+交房租	jiao fang zu	20000
+租房	zu fang	20000
+搬家	ban jia	20000
+装修	zhuang xiu	20000
+房东	fang dong	20000
+中介	zhong jie	20000
+合租	he zu	20000
+小区	xiao qu	20000
+电梯	dian ti	20000
+钥匙	yao shi	20000
+忘带钥匙	wang dai yao shi	20000
+锁门	suo men	20000
+开门	kai men	20000
+敲门	qiao men	20000
+门铃	men ling	20000
+门禁	men jin	20000
+打工人	da gong ren	20000
+打工	da gong	20000
+搬砖	ban zhuan	20000
+上班了	shang ban le	20000
+不想上班	bu xiang shang ban	20000
+上班摸鱼	shang ban mo yu	20000
+下班没	xia ban mei	20000
+加班吗	jia ban ma	20000
+又加班	you jia ban	20000
+今天加班	jin tian jia ban	20000
+通宵	tong xiao	20000
+早退	zao tui	20000
+调休	tiao xiu	20000
+年假	nian jia	20000
+病假	bing jia	20000
+事假	shi jia	20000
+旷工	kuang gong	20000
+打卡上班	da ka shang ban	20000
+忘打卡	wang da ka	20000
+发工资	fa gong zi	20000
+发工资了	fa gong zi le	20000
+工资条	gong zi tiao	20000
+奖金	jiang jin	20000
+年终奖	nian zhong jiang	20000
+涨工资	zhang gong zi	20000
+跳槽	tiao cao	20000
+辞职	ci zhi	20000
+离职	li zhi	20000
+裸辞	luo ci	20000
+面试	mian shi	20000
+找工作	zhao gong zuo	20000
+失业	shi ye	20000
+副业	fu ye	20000
+兼职	jian zhi	20000
+老板	lao ban	20000
+领导	ling dao	20000
+开会	kai hui	20000
+又开会	you kai hui	20000
+午休	wu xiu	20000
+团建	tuan jian	20000
+内卷	nei juan	20000
+躺平了	tang ping le	20000
+摆烂	bai lan	20000
+划水	hua shui	20000
+甩锅	shuai guo	20000
+背锅	bei guo	20000
+社恐	she kong	20000
+社牛	she niu	20000
+社死	she si	20000
+破防	po fang	20000
+破防了	po fang le	20000
+上头	shang tou	20000
+下头	xia tou	20000
+笑死	xiao si	20000
+笑死我了	xiao si wo le	20000
+笑不活了	xiao bu huo le	20000
+绝了	jue le	20000
+绝绝子	jue jue zi	20000
+太离谱了	tai li pu le	20000
+无语了	wu yu le	20000
+真无语	zhen wu yu	20000
+无语死了	wu yu si le	20000
+真的假的	zhen de jia de	20000
+真假	zhen jia	20000
+好家伙	hao jia huo	20000
+没毛病	mei mao bing	20000
+可以的	ke yi de	20000
+好嘞	hao lei	20000
+好滴	hao di	20000
+好哒	hao da	20000
+好呀	hao ya	20000
+好耶	hao ye	20000
+行吧	xing ba	20000
+行啊	xing a	20000
+行吗	xing ma	20000
+嗯呢	en ne	20000
+嗯哪	en na	20000
+哦哦	o o	20000
+哦豁	o huo	20000
+哈喽	ha lou	20000
+嗨	hai	20000
+拜拜	bai bai	20000
+么么哒	me me da	20000
+亲亲	qin qin	20000
+贴贴	tie tie	20000
+比心	bi xin	20000
+爱了爱了	ai le ai le	20000
+奥利给	ao li gei	20000
+冲冲冲	chong chong chong	20000
+冲鸭	chong ya	20000
+永远的神	yong yuan de shen	20000
+扎心	zha xin	20000
+扎心了	zha xin le	20000
+心累	xin lei	20000
+心塞	xin sai	20000
+佛系	fo xi	20000
+柠檬精	ning meng jing	20000
+酸了	suan le	20000
+凡尔赛	fan er sai	20000
+显眼包	xian yan bao	20000
+特种兵	te zhong bing	20000
+搭子	da zi	20000
+饭搭子	fan da zi	20000
+情绪价值	qing xu jia zhi	20000
+松弛感	song chi gan	20000
+氛围感	fen wei gan	20000
+仪式感	yi shi gan	20000
+小确幸	xiao que xing	20000
+摆烂了	bai lan le	20000
+裂开	lie kai	20000
+裂开了	lie kai le	20000
+我裂开了	wo lie kai le	20000
+蚌埠住了	beng bu zhu le	20000
+绷不住了	beng bu zhu le	20000
+尊嘟假嘟	zun du jia du	20000
+遥遥领先	yao yao ling xian	20000
+泰裤辣	tai ku la	20000
+有被笑到	you bei xiao dao	20000
+笑喷了	xiao pen le	20000
+牛啊	niu a	20000
+牛哇	niu wa	20000
+太牛了	tai niu le	20000
+太强了	tai qiang le	20000
+太棒了	tai bang le	20000
+真棒	zhen bang	20000
+棒棒哒	bang bang da	20000
+给力	gei li	20000
+靠谱	kao pu	20000
+不靠谱	bu kao pu	20000
+靠谱吗	kao pu ma	20000
+搞笑	gao xiao	20000
+搞定	gao ding	20000
+搞定了	gao ding le	20000
+搞不定	gao bu ding	20000
+搞不懂	gao bu dong	20000
+傻瓜	sha gua	20000
+笨蛋	ben dan	20000
+小傻瓜	xiao sha gua	20000
+闭嘴	bi zui	20000
+烦死了	fan si le	20000
+烦人	fan ren	20000
+气死我了	qi si wo le	20000
+气死了	qi si le	20000
+累死了	lei si le	20000
+困死了	kun si le	20000
+热死了	re si le	20000
+冷死了	leng si le	20000
+吓死我了	xia si wo le	20000
+吓我一跳	xia wo yi tiao	20000
+急死了	ji si le	20000
+丢人	diu ren	20000
+丢死人了	diu si ren le	20000
+尴尬死了	gan ga si le	20000
+干嘛呢	gan ma ne	20000
+干啥呢	gan sha ne	20000
+在干啥	zai gan sha	20000
+你在干嘛	ni zai gan ma	20000
+你干嘛呢	ni gan ma ne	20000
+你在哪呢	ni zai na ne	20000
+在忙吗	zai mang ma	20000
+忙什么呢	mang shen me ne	20000
+忙完了	mang wan le	20000
+忙死了	mang si le	20000
+刚忙完	gang mang wan	20000
+有空吗	you kong ma	20000
+有时间吗	you shi jian ma	20000
+方便吗	fang bian ma	20000
+睡了没	shui le mei	20000
+还没睡	hai mei shui	20000
+睡不着	shui bu zhao	20000
+睡醒了	shui xing le	20000
+刚睡醒	gang shui xing	20000
+刚起床	gang qi chuang	20000
+起床没	qi chuang mei	20000
+起不来	qi bu lai	20000
+赖床	lai chuang	20000
+午睡	wu shui	20000
+补觉	bu jiao	20000
+做梦	zuo meng	20000
+做噩梦	zuo e meng	20000
+我先睡了	wo xian shui le	20000
+睡吧	shui ba	20000
+晚安啦	wan an la	20000
+晚安好梦	wan an hao meng	20000
+早呀	zao ya	20000
+早啊	zao a	20000
+早安呀	zao an ya	20000
+好久不见	hao jiu bu jian	20000
+最近怎么样	zui jin zen me yang	20000
+最近忙吗	zui jin mang ma	20000
+吃了没	chi le mei	20000
+到了没	dao le mei	20000
+到哪了	dao na le	20000
+到家没	dao jia mei	20000
+到家说一声	dao jia shuo yi sheng	20000
+回来了吗	hui lai le ma	20000
+几点回来	ji dian hui lai	20000
+几点了	ji dian le	20000
+几点到	ji dian dao	20000
+几点下班	ji dian xia ban	20000
+几点见	ji dian jian	20000
+老地方见	lao di fang jian	20000
+不见不散	bu jian bu san	20000
+改天	gai tian	20000
+改天约	gai tian yue	20000
+下次吧	xia ci ba	20000
+下次一定	xia ci yi ding	20000
+约吗	yue ma	20000
+约饭	yue fan	20000
+约起来	yue qi lai	20000
+出来玩	chu lai wan	20000
+出去玩	chu qu wan	20000
+一起去	yi qi qu	20000
+去不去	qu bu qu	20000
+来不来	lai bu lai	20000
+要不要去	yao bu yao qu	20000
+我也想去	wo ye xiang qu	20000
+带上我	dai shang wo	20000
+等等我	deng deng wo	20000
+快点	kuai dian	20000
+快点来	kuai dian lai	20000
+快来	kuai lai	20000
+快说	kuai shuo	20000
+快看	kuai kan	20000
+慢点	man dian	20000
+慢慢来	man man lai	20000
+别急	bie ji	20000
+不着急	bu zhao ji	20000
+别着急	bie zhao ji	20000
+不急	bu ji	20000
+等会儿	deng hui er	20000
+待会儿	dai hui er	20000
+待会见	dai hui jian	20000
+一会见	yi hui jian	20000
+回头见	hui tou jian	20000
+回见	hui jian	20000
+回头说	hui tou shuo	20000
+再说吧	zai shuo ba	20000
+到时候再说	dao shi hou zai shuo	20000
+看情况	kan qing kuang	20000
+说好了	shuo hao le	20000
+说定了	shuo ding le	20000
+就这样吧	jiu zhe yang ba	20000
+就这么定了	jiu zhe me ding le	20000
+听你的	ting ni de	20000
+你决定	ni jue ding	20000
+你说呢	ni shuo ne	20000
+你觉得呢	ni jue de ne	20000
+我觉得	wo jue de	20000
+我也是	wo ye shi	20000
+我也觉得	wo ye jue de	20000
+我不信	wo bu xin	20000
+我不管	wo bu guan	20000
+我不知道	wo bu zhi dao	20000
+不晓得	bu xiao de	20000
+不清楚	bu qing chu	20000
+不记得了	bu ji de le	20000
+忘记了	wang ji le	20000
+想起来了	xiang qi lai le	20000
+差点忘了	cha dian wang le	20000
+对了	dui le	20000
+对啊	dui a	20000
+对呀	dui ya	20000
+对哦	dui o	20000
+是啊	shi a	20000
+是呀	shi ya	20000
+是的	shi de	20000
+是吗	shi ma	20000
+是吧	shi ba	20000
+不是吧	bu shi ba	20000
+不会吧	bu hui ba	20000
+不至于	bu zhi yu	20000
+没办法	mei ban fa	20000
+没意思	mei yi si	20000
+没必要	mei bi yao	20000
+没事吧	mei shi ba	20000
+没事了	mei shi le	20000
+没事的	mei shi de	20000
+没关系的	mei guan xi de	20000
+没有啊	mei you a	20000
+没呢	mei ne	20000
+还没	hai mei	20000
+还没呢	hai mei ne	20000
+还行	hai xing	20000
+还可以	hai ke yi	20000
+还好	hai hao	20000
+挺好的	ting hao de	20000
+挺好	ting hao	20000
+蛮好的	man hao de	20000
+真好	zhen hao	20000
+真不错	zhen bu cuo	20000
+好棒	hao bang	20000
+好厉害	hao li hai	20000
+好可爱	hao ke ai	20000
+好漂亮	hao piao liang	20000
+好帅	hao shuai	20000
+好美	hao mei	20000
+好开心	hao kai xin	20000
+好难过	hao nan guo	20000
+好想你	hao xiang ni	20000
+好想哭	hao xiang ku	20000
+好羡慕	hao xian mu	20000
+好巧	hao qiao	20000
+好险	hao xian	20000
+好尴尬	hao gan ga	20000
+好奇怪	hao qi guai	20000
+好麻烦	hao ma fan	20000
+太难了	tai nan le	20000
+太搞笑了	tai gao xiao le	20000
+太可爱了	tai ke ai le	20000
+太好看了	tai hao kan le	20000
+太好吃了	tai hao chi le	20000
+太过分了	tai guo fen le	20000
+太晚了	tai wan le	20000
+太早了	tai zao le	20000
+太远了	tai yuan le	20000
+想哭	xiang ku	20000
+想回家	xiang hui jia	20000
+想死你了	xiang si ni le	20000
+想多了	xiang duo le	20000
+你想多了	ni xiang duo le	20000
+别想太多	bie xiang tai duo	20000
+别难过	bie nan guo	20000
+别哭了	bie ku le	20000
+别生气	bie sheng qi	20000
+别生气了	bie sheng qi le	20000
+别闹	bie nao	20000
+别闹了	bie nao le	20000
+别担心	bie dan xin	20000
+别怕	bie pa	20000
+没事别怕	mei shi bie pa	20000
+放心	fang xin	20000
+放心吧	fang xin ba	20000
+相信我	xiang xin wo	20000
+相信你	xiang xin ni	20000
+谢谢啦	xie xie la	20000
+谢啦	xie la	20000
+多谢	duo xie	20000
+谢谢你啊	xie xie ni a	20000
+辛苦啦	xin ku la	20000
+麻烦啦	ma fan la	20000
+麻烦你	ma fan ni	20000
+拜托	bai tuo	20000
+拜托了	bai tuo le	20000
+求求你了	qiu qiu ni le	20000
+求你了	qiu ni le	20000
+帮个忙	bang ge mang	20000
+帮帮我	bang bang wo	20000
+帮我看看	bang wo kan kan	20000
+帮我拿一下	bang wo na yi xia	20000
+帮我带	bang wo dai	20000
+顺便	shun bian	20000
+对不起啊	dui bu qi a	20000
+我错了	wo cuo le	20000
+我的错	wo de cuo	20000
+怪我	guai wo	20000
+原谅我	yuan liang wo	20000
+恭喜恭喜	gong xi gong xi	20000
+恭喜发财	gong xi fa cai	20000
+大吉大利	da ji da li	20000
+中秋快乐	zhong qiu kuai le	20000
+国庆快乐	guo qing kuai le	20000
+圣诞快乐	sheng dan kuai le	20000
+元旦快乐	yuan dan kuai le	20000
+情人节快乐	qing ren jie kuai le	20000
+节日快乐	jie ri kuai le	20000
+儿童节快乐	er tong jie kuai le	20000
+母亲节快乐	mu qin jie kuai le	20000
+父亲节快乐	fu qin jie kuai le	20000
+新婚快乐	xin hun kuai le	20000
+百年好合	bai nian hao he	20000
+早生贵子	zao sheng gui zi	20000
+身体健康	shen ti jian kang	20000
+万事如意	wan shi ru yi	20000
+心想事成	xin xiang shi cheng	20000
+平平安安	ping ping an an	20000
+一切顺利	yi qie shun li	20000
+考试顺利	kao shi shun li	20000
+压岁钱	ya sui qian	20000
+年夜饭	nian ye fan	20000
+春晚	chun wan	20000
+拜年	bai nian	20000
+走亲戚	zou qin qi	20000
+回老家	hui lao jia	20000
+老家	lao jia	20000
+放鞭炮	fang bian pao	20000
+贴春联	tie chun lian	20000
+元宵节	yuan xiao jie	20000
+端午节	duan wu jie	20000
+清明节	qing ming jie	20000
+七夕	qi xi	20000
+圣诞节	sheng dan jie	20000
+万圣节	wan sheng jie	20000
+跨年	kua nian	20000
+跨年夜	kua nian ye	20000
+下雨了	xia yu le	20000
+下大雨	xia da yu	20000
+下雪了	xia xue le	20000
+带伞	dai san	20000
+没带伞	mei dai san	20000
+雨伞	yu san	20000
+刮风	gua feng	20000
+打雷	da lei	20000
+台风	tai feng	20000
+降温	jiang wen	20000
+降温了	jiang wen le	20000
+升温	sheng wen	20000
+太热了	tai re le	20000
+太冷了	tai leng le	20000
+好闷	hao men	20000
+多穿点	duo chuan dian	20000
+穿厚点	chuan hou dian	20000
+秋裤	qiu ku	20000
+中暑	zhong shu	20000
+雾霾	wu mai	20000
+出太阳	chu tai yang	20000
+出太阳了	chu tai yang le	20000
+天气真好	tian qi zhen hao	20000
+天气预报	tian qi yu bao	20000
+天黑了	tian hei le	20000
+天亮了	tian liang le	20000
+夏天	xia tian	20000
+冬天	dong tian	20000
+春天	chun tian	20000
+秋天	qiu tian	20000
+借我	jie wo	20000
+还你	huan ni	20000
+还钱	huan qian	20000
+借钱	jie qian	20000
+转你	zhuan ni	20000
+转我	zhuan wo	20000
+转给你	zhuan gei ni	20000
+发红包	fa hong bao	20000
+抢红包	qiang hong bao	20000
+收到了	shou dao le	20000
+收到红包	shou dao hong bao	20000
+工资卡	gong zi ka	20000
+信用卡	xin yong ka	20000
+银行卡	yin hang ka	20000
+取钱	qu qian	20000
+存钱	cun qian	20000
+省钱	sheng qian	20000
+攒钱	zan qian	20000
+花钱	hua qian	20000
+没钱	mei qian	20000
+没钱了	mei qian le	20000
+穷死了	qiong si le	20000
+月光族	yue guang zu	20000
+发财	fa cai	20000
+中奖	zhong jiang	20000
+彩票	cai piao	20000
+房贷	fang dai	20000
+车贷	che dai	20000
+理财	li cai	20000
+股票	gu piao	20000
+基金	ji jin	20000
+绿了	lv le	20000
+亏了	kui le	20000
+赚了	zhuan le	20000
+赚钱	zhuan qian	20000
+捡漏	jian lou	20000
+免费	mian fei	20000
+请客	qing ke	20000
+身份证	shen fen zheng	20000
+居住证	ju zhu zheng	20000
+社保	she bao	20000
+医保	yi bao	20000
+公积金	gong ji jin	20000
+派出所	pai chu suo	20000
+民政局	min zheng ju	20000
+办证	ban zheng	20000
+排队	pai dui	20000
+取号	qu hao	20000
+预约	yu yue	20000
+填表	tian biao	20000
+照相	zhao xiang	20000
+证件照	zheng jian zhao	20000
+复印	fu yin	20000
+打印	da yin	20000
+理发店	li fa dian	20000
+美容院	mei rong yuan	20000
+洗车	xi che	20000
+修车	xiu che	20000
+修手机	xiu shou ji	20000
+菜市场	cai shi chang	20000
+便利店	bian li dian	20000
+水果店	shui guo dian	20000
+面包店	mian bao dian	20000
+奶茶店	nai cha dian	20000
+咖啡店	ka fei dian	20000
+餐厅	can ting	20000
+饭店	fan dian	20000
+小吃街	xiao chi jie	20000
+夜市	ye shi	20000
+步行街	bu xing jie	20000
+公园	gong yuan	20000
+广场	guang chang	20000
+河边	he bian	20000
+湖边	hu bian	20000
+楼上	lou shang	20000
+隔壁	ge bi	20000
+对面	dui mian	20000
+附近	fu jin	20000
+拐角	guai jiao	20000
+路口	lu kou	20000
+直走	zhi zou	20000
+左转	zuo zhuan	20000
+右转	you zhuan	20000
+订单	ding dan	600000
+发货	fa huo	600000
+报价	bao jia	600000
+客户	ke hu	600000
+样品	yang pin	600000
+产品	chan pin	600000
+付款	fu kuan	600000
+尾款	wei kuan	600000
+发票	fa piao	600000
+合同	he tong	600000
+价格	jia ge	600000
+物流	wu liu	600000
+库存	ku cun	600000
