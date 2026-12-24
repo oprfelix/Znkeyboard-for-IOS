@@ -101,7 +101,7 @@ final class SavedTextPanelView: UIView {
         empty.isHidden = tab == .help || !items.isEmpty
         empty.text = note ?? (tab == .clipboard
             ? "还没有记录。复制文字后打开这里，就会保存下来。"
-            : "还没有常用语。可以在 ZnKeyboard App 的「键盘」页添加，或在剪贴板里长按一条，存为常用语。")
+            : "还没有常用语。可以在 ZnKeyboard App 的「常用语」里添加，或在剪贴板里长按一条，存为常用语。")
         list.contentOffset = .zero
         setNeedsLayout()
     }

@@ -213,7 +213,7 @@ final class Store: ObservableObject {
     }
 }
 
-/// The three pages, and the guide on first launch.
+/// The home page, and the guide on first launch.
 struct RootView: View {
     @EnvironmentObject private var store: Store
     @AppStorage("onboardingDone") private var onboardingDone = false
@@ -221,11 +221,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TabView {
-            TranslatePage(guiding: $guiding).tabItem { Label("翻译", systemImage: "bubble.left.and.text.bubble.right") }
-            KeyboardPage().tabItem { Label("键盘", systemImage: "keyboard") }
-            AboutPage().tabItem { Label("关于", systemImage: "info.circle") }
-        }
+        HomePage(guiding: $guiding)
         .background(KeyboardDismisser())
         .onAppear {
             store.refresh()
@@ -241,149 +237,9 @@ struct RootView: View {
     }
 }
 
-// MARK: Translate
+// MARK: AI service
 
-/// Where the translate page leads: the AI service, and the key inside it.
-enum TranslateRoute: Hashable { case ai, apiKey }
-
-struct TranslatePage: View {
-    @EnvironmentObject private var store: Store
-    @Binding var guiding: Bool
-    @State private var path: [TranslateRoute] = []
-    @State private var askingForKey = false
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                Section {
-                    status
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-                Section {
-                    languageCard
-                        .padding(1)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-                Section {
-                    NavigationLink(value: TranslateRoute.ai) {
-                        HStack {
-                            Label("AI 服务", systemImage: "sparkles").labelStyle(.tile)
-                            Spacer()
-                            Text(store.aiConfigured ? Store.providerName(store.kind) : "未配置")
-                                .foregroundStyle(store.aiConfigured ? Color.secondary : Color.orange)
-                        }
-                    }
-                }
-            }
-            .pageBackground()
-            .navigationTitle("翻译")
-            .navigationDestination(for: TranslateRoute.self) { route in
-                switch route {
-                case .ai: AIServicePage()
-                case .apiKey: ApiKeyPage()
-                }
-            }
-            .onChange(of: store.translate) { _ in selectionTick() }
-            .onChange(of: store.reading) { _ in selectionTick() }
-            .alert("请先配置 API", isPresented: $askingForKey) {
-                Button("稍后", role: .cancel) {}
-                Button("去配置") { path = [.ai, .apiKey] }
-            } message: {
-                Text("翻译使用你自己的 AI 服务，填好 API Key 后就能选择语言。")
-            }
-        }
-    }
-
-    /// A quiet line when all is ready; a card with the next step when something is missing.
-    @ViewBuilder
-    private var status: some View {
-        if !store.fullAccess {
-            Button { guiding = true } label: {
-                notice("键盘还没启用", "完成设置后才能用 ZnKeyboard 打字", action: "去设置")
-            }
-            .buttonStyle(.plain)
-        } else if !store.aiConfigured {
-            Button { path = [.ai, .apiKey] } label: {
-                notice("还没配置 API Key", "翻译要连接 AI 服务", action: "去配置")
-            }
-            .buttonStyle(.plain)
-        } else {
-            HStack(spacing: 8) {
-                Circle().fill(.green).frame(width: 7, height: 7)
-                Text("已就绪").font(.subheadline.weight(.medium))
-                Text("完全访问 · AI 已配置").font(.subheadline).foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.horizontal, 4)
-        }
-    }
-
-    private func notice(_ title: String, _ detail: String, action: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.circle.fill").font(.title3).foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            Text(action).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 14).padding(.vertical, 7)
-                .glass(Capsule(), tint: .orange, interactive: true)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(Brand.card, in: Card.shape)
-        .padding(1)
-        .contentShape(Rectangle())
-    }
-
-    /// The two directions the app translates; a tap on a language changes it. Only the
-    /// target is chosen: the AI reads whatever language the user writes or receives.
-    private var languageCard: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            languageLine("我的回复", $store.translate)
-            Rectangle().fill(.primary.opacity(0.08)).frame(height: 0.5)
-            languageLine("收到的消息", $store.reading)
-        }
-        .padding(20)
-        .background(Brand.card, in: Card.shape)
-    }
-
-    private func languageLine(_ title: String, _ value: Binding<TranslateLanguage>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.footnote).foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                Text("翻译成").font(.title3.weight(.semibold))
-                languagePicker(title, value)
-                Spacer(minLength: 0)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func languagePicker(_ title: String, _ value: Binding<TranslateLanguage>) -> some View {
-        let pill = HStack(spacing: 6) {
-            Text(value.wrappedValue.chineseName).font(.title3.weight(.semibold))
-            Image(systemName: "chevron.down").font(.caption.weight(.bold)).opacity(0.8)
-        }
-        .foregroundStyle(Brand.onSolid)
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .glass(Capsule(), tint: Brand.solid, interactive: true)
-        if store.aiConfigured {
-            Menu {
-                Picker(title, selection: value) {
-                    ForEach(TranslateLanguage.all, id: \.self) { Text($0.chineseName).tag($0) }
-                }
-            } label: { pill }
-            .buttonStyle(.plain)
-        } else {
-            Button { askingForKey = true } label: { pill }.buttonStyle(.plain)
-        }
-    }
-}
-
-/// The service, its key and model: set once, so they live a level down from the languages.
+/// The service, its key and model: set once, so they live a level down from the home page.
 struct AIServicePage: View {
     @EnvironmentObject private var store: Store
 
@@ -401,7 +257,7 @@ struct AIServicePage: View {
                             .autocorrectionDisabled()
                     }
                 }
-                NavigationLink(value: TranslateRoute.apiKey) {
+                NavigationLink(value: Route.apiKey) {
                     HStack {
                         Label("API Key", systemImage: "key.fill").labelStyle(.tile)
                         Spacer()
@@ -532,91 +388,6 @@ struct KeyField: View {
 
 // MARK: Keyboard
 
-struct KeyboardPage: View {
-    @EnvironmentObject private var store: Store
-    @State private var text = ""
-
-    /// What AI 整句排序 does, or once on, how long the keyboard took per keystroke.
-    private var aiRerankNote: String {
-        let stats = SharedSettings.aiRerankStats
-        if store.aiRerank, stats.calls > 0 {
-            return String(format: "AI 整句排序：已排序 %d 次按键，平均每次 %.1f 毫秒。", stats.calls, stats.millis / Double(stats.calls))
-        }
-        return "AI 整句排序用手机上的语言模型给整句候选重新排序，不联网。"
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    TryField(text: $text, placeholder: "切到 ZnKeyboard，打几个字试试")
-                        .padding(.vertical, 4)
-                } header: {
-                    Text("试一试")
-                }
-                Section {
-                    HStack(spacing: 12) {
-                        LayoutCard(title: "全键盘", nineKey: false, selected: !store.nineKey) { store.nineKey = false }
-                        LayoutCard(title: "九宫格", nineKey: true, selected: store.nineKey) { store.nineKey = true }
-                    }
-                    .padding(1)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                } header: {
-                    Text("布局")
-                } footer: {
-                    Text("打字时长按键盘上的「中」（九宫格里是「英」），也可以切换。")
-                }
-                Section {
-                    NavigationLink {
-                        FuzzyPage()
-                    } label: {
-                        HStack {
-                            Label("模糊音", systemImage: "waveform").labelStyle(.tile)
-                            Spacer()
-                            Text("\(FuzzyRules.labelled.filter { store.fuzzyRules.contains($0.rule) }.count) 组").foregroundStyle(.secondary)
-                        }
-                    }
-                    NavigationLink {
-                        PhrasesPage()
-                    } label: {
-                        HStack {
-                            Label("常用语", systemImage: "text.bubble.fill").labelStyle(.tile)
-                            Spacer()
-                            Text("\(store.phrases.count) 条").foregroundStyle(.secondary)
-                        }
-                    }
-                    Toggle(isOn: $store.aiRerank) { Label("AI 整句排序（实验）", systemImage: "sparkles").labelStyle(.tile) }
-                    Toggle(isOn: $store.autoCapitalize) { Label("英文句首大写", systemImage: "shift.fill").labelStyle(.tile) }
-                    Toggle(isOn: $store.doubleSpace) { Label("双击空格输入句号", systemImage: "space").labelStyle(.tile) }
-                } header: {
-                    Text("输入")
-                } footer: {
-                    Text(aiRerankNote)
-                }
-                Section {
-                    Toggle(isOn: $store.haptics) { Label("按键振动", systemImage: "iphone.radiowaves.left.and.right").labelStyle(.tile) }
-                    Toggle(isOn: $store.keySound) { Label("按键声音", systemImage: "speaker.wave.2.fill").labelStyle(.tile) }
-                    Toggle(isOn: $store.keyPopup) { Label("按键气泡", systemImage: "bubble.middle.bottom.fill").labelStyle(.tile) }
-                    Toggle(isOn: $store.adaptiveTouch) { Label("按键学习", systemImage: "hand.point.up.left.fill").labelStyle(.tile) }
-                } header: {
-                    Text("触控与手感")
-                } footer: {
-                    Text("振动和声音需要完全访问。")
-                }
-                Section {
-                    NavigationLink { PerfView() } label: { Label("性能诊断", systemImage: "gauge.with.dots.needle.33percent").labelStyle(.tile) }
-                } footer: {
-                    Text("打字觉得卡时，截图这一页发给我们。")
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .pageBackground()
-            .navigationTitle("键盘")
-        }
-    }
-}
-
 /// What the keyboard measured while typing: a screenshot of it says where a slow keyboard's time goes.
 struct PerfView: View {
     @State private var report = SharedSettings.perfReport
@@ -690,7 +461,9 @@ struct PerfView: View {
                 }
             }
         }
+        .pageBackground()
         .navigationTitle("性能诊断")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             report = SharedSettings.perfReport
             #if DEBUG || ZN_INTERNAL_PERFORMANCE
@@ -705,64 +478,6 @@ struct PerfView: View {
     }
 
     private func ms(_ value: Double) -> String { String(format: "%.1f 毫秒", value) }
-}
-
-/// One of the two layouts, drawn as a small keyboard; the chosen one is outlined in the tint.
-struct LayoutCard: View {
-    let title: String
-    let nineKey: Bool
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button { if !selected { selectionTick() }; action() } label: {
-            VStack(spacing: 10) {
-                preview
-                    .padding(10)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 78)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                HStack(spacing: 5) {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? Brand.accent : Color.secondary.opacity(0.5))
-                    Text(title).font(.subheadline.weight(selected ? .semibold : .regular)).foregroundStyle(.primary)
-                }
-            }
-            .padding(12)
-            .background(Brand.card, in: Card.shape)
-            .overlay(Card.shape.strokeBorder(selected ? Brand.accent : .clear, lineWidth: 2))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .animation(.easeOut(duration: 0.15), value: selected)
-    }
-
-    /// Rows of keys for the full layout, a 3 x 3 grid for nine keys; under both, the row with the
-    /// wide space bar, so it reads as a keyboard at a glance.
-    private var preview: some View {
-        let rows = nineKey ? [3, 3, 3] : [10, 9, 7]
-        return VStack(spacing: 3.5) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, count in
-                HStack(spacing: nineKey ? 4 : 2.5) {
-                    ForEach(0..<count, id: \.self) { _ in key.frame(width: nineKey ? 22 : nil) }
-                }
-                .frame(maxWidth: nineKey ? nil : .infinity)
-                .padding(.horizontal, nineKey ? 0 : CGFloat(10 - count) * 3)
-            }
-            HStack(spacing: nineKey ? 4 : 2.5) {
-                key.frame(width: nineKey ? 12 : 16)
-                if !nineKey { key.frame(width: 16) }
-                key.frame(maxWidth: .infinity)
-                key.frame(width: nineKey ? 12 : 22)
-            }
-            .frame(width: nineKey ? 74 : nil)
-        }
-    }
-
-    private var key: some View {
-        RoundedRectangle(cornerRadius: 2, style: .continuous)
-            .fill(selected ? Brand.accent.opacity(0.55) : Color.secondary.opacity(0.35))
-    }
 }
 
 struct FuzzyPage: View {
@@ -848,38 +563,52 @@ struct AboutPage: View {
     @EnvironmentObject private var store: Store
 
     var body: some View {
-        NavigationStack {
-            List {
-                // The app's own face: a large icon, its name, and the version under it.
-                Section {
-                    VStack(spacing: 10) {
-                        AppIcon(size: 96)
-                            .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
-                        Text("ZnKeyboard").font(.title2.weight(.semibold))
-                        Text("版本 \(Self.version)").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 12)
-                    .padding(.bottom, 8)
-                    .listRowBackground(Color.clear)
+        List {
+            // The app's own face: a large icon, its name, and the version under it.
+            Section {
+                VStack(spacing: 10) {
+                    AppIcon(size: 96)
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+                    Text("ZnKeyboard").font(.title2.weight(.semibold))
+                    Text("版本 \(Self.version)").font(.subheadline).foregroundStyle(.secondary)
                 }
-                Section {
-                    Button { Store.openSettings() } label: {
-                        HStack {
-                            Label { Text("系统设置").foregroundStyle(.primary) } icon: { Image(systemName: "gearshape.fill") }.labelStyle(.tile)
-                            Spacer()
-                            Image(systemName: "arrow.up.right").font(.footnote).foregroundStyle(.tertiary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    link("隐私政策", "hand.raised.fill", "https://znkeyboard.2amz.com/privacy")
-                    link("官网", "globe", "https://zn.2amz.com")
-                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+                .listRowBackground(Color.clear)
             }
-            .pageBackground()
-            .navigationTitle("关于")
+            Section {
+                NavigationLink(value: Route.ai) {
+                    HStack {
+                        Label("AI 服务", systemImage: "sparkles").labelStyle(.tile)
+                        Spacer()
+                        Text(store.aiConfigured ? Store.providerName(store.kind) : "未配置")
+                            .foregroundStyle(store.aiConfigured ? Color.secondary : Color.orange)
+                    }
+                }
+                Button { Store.openSettings() } label: {
+                    HStack {
+                        Label { Text("系统设置").foregroundStyle(.primary) } icon: { Image(systemName: "gearshape.fill") }.labelStyle(.tile)
+                        Spacer()
+                        Image(systemName: "arrow.up.right").font(.footnote).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Section {
+                link("隐私政策", "hand.raised.fill", "https://znkeyboard.2amz.com/privacy")
+                link("官网", "globe", "https://zn.2amz.com")
+            }
+            Section {
+                NavigationLink(value: Route.performance) { Label("性能诊断", systemImage: "gauge.with.dots.needle.33percent").labelStyle(.tile) }
+            } footer: {
+                Text("打字觉得卡时，截图这一页发给我们。")
+            }
         }
+        .pageBackground()
+        .navigationTitle("设置与关于")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func link(_ title: String, _ symbol: String, _ url: String) -> some View {
@@ -920,7 +649,7 @@ struct AppIcon: View {
 // MARK: Onboarding
 
 /// Three steps for a new user. Each one ticks itself when iOS shows it is done; none asks the
-/// user to say so. Every step can wait, and the translate page offers the rest later.
+/// user to say so. Every step can wait, and the home page offers the rest later.
 struct OnboardingView: View {
     @EnvironmentObject private var store: Store
     @Environment(\.scenePhase) private var scenePhase
@@ -984,9 +713,10 @@ struct OnboardingView: View {
                     }
                     .foregroundStyle(Brand.accent)
                 } footer: {
-                    if current != .finished { Text("没完成的步骤，之后在「翻译」页顶部可以继续。") }
+                    if current != .finished { Text("没完成的步骤，之后在首页顶部可以继续。") }
                 }
             }
+            .pageBackground()
             .navigationTitle("设置向导")
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)
@@ -1161,6 +891,7 @@ struct ConnectAIPage: View {
                 }
             }
         }
+        .pageBackground()
         .navigationTitle("连接 AI 服务")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if store.kind == .openAICompatible { store.kind = .deepSeek } }
@@ -1230,6 +961,7 @@ struct TryField: UIViewRepresentable {
         NSLayoutConstraint.activate([
             label.topAnchor.constraint(equalTo: view.topAnchor),
             label.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor),
         ])
         context.coordinator.placeholder = label
         return view
