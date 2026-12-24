@@ -819,7 +819,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
             if hasFullAccess {
                 let board = UIPasteboard.general
                 let concealed = board.types.contains("org.nspasteboard.ConcealedType")
-                if board.changeCount != SharedSettings.lastSavedPasteboard, board.hasStrings, !concealed, let text = board.string {
+                if board.changeCount != SharedSettings.lastSavedPasteboard, board.hasStrings, !concealed, let text = readPasteboard().text {
                     SavedTexts.remember(text)
                 }
                 SharedSettings.lastSavedPasteboard = board.changeCount
@@ -963,18 +963,25 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         readCopied()
     }
 
+    /// The copied text, and whether iOS asked the user first: then the read waits for the answer.
+    private func readPasteboard() -> (text: String?, wasAsked: Bool) {
+        let started = Date()
+        let text = UIPasteboard.general.string
+        let wasAsked = Date().timeIntervalSince(started) > 0.4
+        if SharedSettings.pasteAsks != wasAsked { SharedSettings.pasteAsks = wasAsked }
+        return (text, wasAsked)
+    }
+
     private func readCopied() {
         hasNewCopy = false
         render()
         guard canUseAI(then: { [weak self] in self?.readCopied() }) else { return }
-        // A read that waits means iOS asked the user; say once how to stop it asking.
-        let started = Date()
-        let copied = UIPasteboard.general.string
-        let wasAsked = Date().timeIntervalSince(started) > 0.4
+        // Say once how to stop iOS asking.
+        let (copied, wasAsked) = readPasteboard()
         var tip: String?
         if wasAsked, copied != nil, !SharedSettings.pasteTipShown {
             SharedSettings.pasteTipShown = true
-            tip = "不想每次都确认？在「设置 › App › ZnKeyboard › 从其他 App 粘贴」选「允许」。"
+            tip = "不想每次都确认？打开 ZnKeyboard App，点首页的「不再询问」。"
         }
         if let copied, !UIPasteboard.general.types.contains("org.nspasteboard.ConcealedType") {
             SavedTexts.remember(copied)

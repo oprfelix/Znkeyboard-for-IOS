@@ -114,6 +114,8 @@ final class Store: ObservableObject {
     @Published var keyboardAdded = Store.keyboardIsAdded()
     /// The keyboard has translated copied text once: the guide's practice is done.
     @Published var readTried = SharedSettings.readTried
+    /// iOS asks before the keyboard reads a copy, so its switch to stop asking is there in Settings.
+    @Published var pasteAsks = SharedSettings.pasteAsks
     @Published var models: [String] = []
     @Published var status: (ok: Bool, text: String)?
     @Published var testing = false
@@ -157,6 +159,7 @@ final class Store: ObservableObject {
         if added == false, SharedSettings.keyboardHasFullAccess { SharedSettings.keyboardHasFullAccess = false }
         if fullAccess != SharedSettings.keyboardHasFullAccess { fullAccess = SharedSettings.keyboardHasFullAccess }
         if readTried != SharedSettings.readTried { readTried = SharedSettings.readTried }
+        if pasteAsks != SharedSettings.pasteAsks { pasteAsks = SharedSettings.pasteAsks }
         takeKeyboardChoices()
         let saved = SavedTexts.phrases
         if phrases != saved { phrases = saved }
@@ -731,205 +734,9 @@ struct AppIconPage: View {
     }
 }
 
-// MARK: Onboarding
+// MARK: Connecting the AI service
 
-/// Three steps for a new user. Each one ticks itself when iOS shows it is done; none asks the
-/// user to say so. Every step can wait, and the home page offers the rest later.
-struct OnboardingView: View {
-    @EnvironmentObject private var store: Store
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var text = ""
-    @State private var focusTry = 0
-    /// Typed a while ago and still no tick: only then is it worth saying what may be wrong.
-    @State private var stillWaiting = false
-    @State private var practiceText = ""
-    @State private var practiceFocus = 0
-    @State private var copiedSample = false
-    /// Set on the way to Settings, so coming back can bring up the keyboard to try.
-    @State private var wentToSettings = false
-    let done: () -> Void
-
-    private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
-    private enum Step: Int { case add = 1, access, ai, practice, finished }
-
-    /// What the practice has the user copy: a message as a friend abroad might send it.
-    private static let sample = "Are you free this weekend?"
-
-    /// The first step not done. When iOS doesn't say whether the keyboard is added, typing with
-    /// it in step 2 shows both at once, so step 2 leads.
-    private var current: Step {
-        if !store.keyboardReady && store.keyboardAdded != nil { return .add }
-        if !store.fullAccess { return .access }
-        if !store.aiConfigured { return .ai }
-        if !store.readTried { return .practice }
-        return .finished
-    }
-
-    private var keyboardPath: String {
-        (Store.appSettingsPath + ["键盘"]).joined(separator: " › ")
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 12) {
-                        AppIcon(size: 40)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("欢迎使用 ZnKeyboard").font(.headline)
-                            Text(current == .finished ? "全部设置好了" : "跟着做，每一步完成后会自动打勾")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                Section {
-                    addStep
-                    accessStep
-                    aiStep
-                    practiceStep
-                }
-                Section {
-                    Button(action: done) {
-                        Text(current == .finished ? "开始使用" : "先用起来，稍后再设置")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .foregroundStyle(Brand.accent)
-                } footer: {
-                    if current != .finished { Text("没完成的步骤，之后在首页顶部可以继续。") }
-                }
-            }
-            .pageBackground()
-            .navigationTitle("设置向导")
-            .navigationBarTitleDisplayMode(.inline)
-            .scrollDismissesKeyboard(.interactively)
-            .animation(.default, value: current)
-            .onReceive(poll) { _ in store.refresh() }
-            .onChange(of: scenePhase) { phase in
-                guard phase == .active, wentToSettings else { return }
-                wentToSettings = false
-                store.refresh()
-                // Back from Settings with full access to show: bring up the keyboard to try.
-                if current == .access { focusTry += 1 }
-            }
-        }
-        .background(KeyboardDismisser())
-    }
-
-    private func openSettings() {
-        wentToSettings = true
-        Store.openSettings()
-    }
-
-    // MARK: Steps
-
-    @ViewBuilder
-    private var addStep: some View {
-        let isCurrent = current == .add || (current == .access && !store.keyboardReady)
-        step(1, "添加键盘", done: store.keyboardReady, current: isCurrent,
-             detail: "点下面的按钮，在设置里依次点「\(keyboardPath)」，打开 ZnKeyboard。如果打开的是设置首页，往下滑找到「App」。")
-        if current == .add {
-            Button("去设置添加") { openSettings() }
-                .font(.body.weight(.semibold))
-        }
-    }
-
-    @ViewBuilder
-    private var accessStep: some View {
-        step(2, "打开完全访问", done: store.fullAccess, current: current == .access,
-             detail: "在同一页打开「允许完全访问」，系统会弹出一段提示，点「允许」。翻译需要联网；普通打字不需要，也不会上传你输入的内容。")
-        if current == .access {
-            Button("去设置打开") { openSettings() }
-                .font(.body.weight(.semibold))
-            VStack(alignment: .leading, spacing: 6) {
-                (Text("打开后回到这里，点一下下面的输入框，再点键盘左下角的 ") + Text(Image(systemName: "globe")) + Text("，切到 ZnKeyboard，这一步就会自动打勾。"))
-                    .font(.footnote).foregroundStyle(.secondary)
-                TryField(text: $text, placeholder: "点这里，切到 ZnKeyboard", focus: focusTry)
-                if stillWaiting {
-                    Text("还没打勾？看看「允许完全访问」是不是打开了，以及现在用的是不是 ZnKeyboard（键盘上方有「翻译」按钮）。")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
-            }
-            .padding(.vertical, 4)
-            .task(id: text.isEmpty) {
-                stillWaiting = false
-                guard !text.isEmpty else { return }
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                if !Task.isCancelled { stillWaiting = true }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var aiStep: some View {
-        let row = step(3, "连接 AI 服务", done: store.aiConfigured, current: current == .ai,
-                       detail: "选 DeepSeek 或 Google，粘贴你的 API Key。只打字可以先跳过。")
-        if store.aiConfigured {
-            row
-        } else {
-            NavigationLink { ConnectAIPage() } label: { row }
-        }
-    }
-
-    /// Copy a foreign message, translate it on the keyboard: done once, the feature is found.
-    @ViewBuilder
-    private var practiceStep: some View {
-        step(4, "试一次：翻译对方发来的外文", done: store.readTried, current: current == .practice,
-             detail: store.aiConfigured
-                ? "以后在微信等聊天 App 里：长按对方的消息 → 拷贝 → 回到输入框，点键盘上的「翻译刚复制的外文」。现在先在这里试一次。"
-                : "连接 AI 服务后就能试。")
-        if current == .practice {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("假设对方发来这句话：").font(.footnote).foregroundStyle(.secondary)
-                HStack {
-                    Text(Self.sample).font(.body)
-                    Spacer()
-                    Button {
-                        UIPasteboard.general.string = Self.sample
-                        copiedSample = true
-                        practiceFocus += 1
-                    } label: {
-                        Text(copiedSample ? "已复制" : "复制").foregroundStyle(Brand.onSolid)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Brand.solid)
-                }
-                .padding(10)
-                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                Text(copiedSample
-                     ? "在弹出的键盘上点「翻译刚复制的外文」。第一次用会先问是否同意发送，点「同意」；系统问是否允许粘贴时，点「允许粘贴」。看到中文译文，这一步就会打勾。"
-                     : "点「复制」，就像在聊天里长按消息后点「拷贝」。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                TryField(text: $practiceText, placeholder: "键盘会在这里弹出", focus: practiceFocus)
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
-    private func step(_ number: Int, _ title: String, done: Bool, current: Bool, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                Circle().fill(done ? Color.green : (current ? Brand.solid : Color(.systemGray3)))
-                if done {
-                    Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.white)
-                } else {
-                    Text("\(number)").font(.caption.weight(.semibold)).foregroundStyle(current ? Brand.onSolid : .white)
-                }
-            }
-            .frame(width: 22, height: 22)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body.weight(.medium))
-                    .foregroundStyle(done || current ? .primary : .secondary)
-                if current { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-            }
-        }
-        .padding(.vertical, 3)
-    }
-}
-
-/// Step 3: a provider, a key, and a test that ends the step.
+/// A provider, a key, and a test that ends the page.
 struct ConnectAIPage: View {
     @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -979,6 +786,7 @@ struct ConnectAIPage: View {
         .pageBackground()
         .navigationTitle("连接 AI 服务")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .onAppear { if store.kind == .openAICompatible { store.kind = .deepSeek } }
     }
 }

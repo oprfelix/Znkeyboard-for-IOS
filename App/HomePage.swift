@@ -2,7 +2,7 @@ import PinyinCore
 import SwiftUI
 
 /// Where the home page leads.
-enum Route: Hashable { case ai, apiKey, fuzzy, phrases, typing, about, appIcon, performance }
+enum Route: Hashable { case ai, apiKey, fuzzy, phrases, typing, about, appIcon, performance, practice, paste }
 
 /// Everything used often on one page: the languages, the layout and a tile for each feature, with
 /// a field to try the keyboard always at hand. What is set once is a level down.
@@ -14,6 +14,9 @@ struct HomePage: View {
     @State private var askingForKey = false
     @State private var text = ""
     @State private var focusTry = 0
+    /// Opened once, the offer to try reading a foreign message is not made again.
+    @AppStorage("practiceOffered") private var practiceOffered = false
+    @AppStorage("pasteOffered") private var pasteOffered = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -47,6 +50,8 @@ struct HomePage: View {
                 case .about: AboutPage()
                 case .appIcon: AppIconPage()
                 case .performance: PerfView()
+                case .practice: PracticePage().onAppear { practiceOffered = true }
+                case .paste: PastePage().onAppear { pasteOffered = true }
                 }
             }
             .onChange(of: store.translate) { _ in selectionTick() }
@@ -68,12 +73,24 @@ struct HomePage: View {
     private var status: some View {
         if !store.fullAccess {
             Button { guiding = true } label: {
-                notice("键盘还没启用", "完成设置后才能用 ZnKeyboard 打字", action: "去设置")
+                store.keyboardAdded == true
+                    ? notice("还差一步", "切到 ZnKeyboard，并允许完全访问", action: "继续")
+                    : notice("键盘还没打开", "只要两步，就能用 ZnKeyboard 打字", action: "去打开")
             }
             .buttonStyle(.plain)
         } else if !store.aiConfigured {
             Button { path = [.ai, .apiKey] } label: {
                 notice("还没配置 API Key", "翻译要连接 AI 服务", action: "去配置")
+            }
+            .buttonStyle(.plain)
+        } else if store.pasteAsks, !pasteOffered {
+            Button { path = [.paste] } label: {
+                notice("翻译时总要确认粘贴？", "改一个设置，以后就不问了", action: "不再询问", isOffer: true)
+            }
+            .buttonStyle(.plain)
+        } else if !store.readTried, !practiceOffered {
+            Button { path = [.practice] } label: {
+                notice("试一次翻译", "看看怎么读懂对方发来的外文", action: "试试", isOffer: true)
             }
             .buttonStyle(.plain)
         } else {
@@ -93,17 +110,18 @@ struct HomePage: View {
         }
     }
 
-    private func notice(_ title: String, _ detail: String, action: String) -> some View {
+    private func notice(_ title: String, _ detail: String, action: String, isOffer: Bool = false) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.circle.fill").font(.title3).foregroundStyle(.orange)
+            Image(systemName: isOffer ? "sparkles" : "exclamationmark.circle.fill").font(.title3)
+                .foregroundStyle(isOffer ? Brand.accent : .orange)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Text(action).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+            Text(action).font(.subheadline.weight(.semibold)).foregroundStyle(isOffer ? Brand.onSolid : .white)
                 .padding(.horizontal, 14).padding(.vertical, 7)
-                .glass(Capsule(), tint: .orange, interactive: true)
+                .glass(Capsule(), tint: isOffer ? Brand.solid : .orange, interactive: true)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(Brand.card, in: Card.shape)
@@ -355,6 +373,9 @@ struct TypingPage: View {
                 Text("触控与手感")
             } footer: {
                 Text("振动和声音需要完全访问。")
+            }
+            Section {
+                NavigationLink(value: Route.paste) { Label("不再询问粘贴", systemImage: "doc.on.clipboard").labelStyle(.tile) }
             }
         }
         .pageBackground()

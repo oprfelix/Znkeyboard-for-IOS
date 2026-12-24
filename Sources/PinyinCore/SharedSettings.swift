@@ -200,6 +200,13 @@ public enum SharedSettings {
         set { defaults.set(newValue, forKey: "pasteTipShown") }
     }
 
+    /// Whether iOS asked the user at the keyboard's last read of a copy. Its switch to stop asking
+    /// only appears in Settings after it has asked once, so the app waits for this to point there.
+    public static var pasteAsks: Bool {
+        get { defaults.bool(forKey: "pasteAsks") }
+        set { defaults.set(newValue, forKey: "pasteAsks") }
+    }
+
     /// The pasteboard's change count already offered, so one copy is offered once.
     public static var lastOfferedPasteboard: Int {
         get { defaults.integer(forKey: "lastOfferedPasteboard") }
