@@ -287,6 +287,16 @@ public final class AIClient {
         return cleaned
     }
 
+    /// Google answers a wrong key with 400, not 401.
+    static func isKeyRefusal(_ code: Int, _ reply: String) -> Bool {
+        code == 400 && (reply.lowercased().contains("api key") || reply.contains("API_KEY_INVALID"))
+    }
+
+    /// Google's "User location is not supported for the API use."
+    static func isRegionRefusal(_ code: Int, _ reply: String) -> Bool {
+        (code == 400 || code == 403) && reply.lowercased().contains("location is not supported")
+    }
+
     /// What went wrong in words; never the server's raw reply.
     public static func message(for error: Error, chinese: Bool) -> String {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
@@ -300,8 +310,10 @@ public final class AIClient {
         case .badAddress: return t("接口地址必须以 https 开头。", "Use an https address.")
         case .cancelled: return t("已取消。", "Cancelled.")
         case let .http(code, reply):
-            // Google answers a wrong key with 400, not 401.
-            if code == 400, reply.lowercased().contains("api key") || reply.contains("API_KEY_INVALID") {
+            if isRegionRefusal(code, reply) {
+                return t("这个 AI 服务不支持你现在所在的地区，请在设置里换一个服务商。", "This AI service isn't available where you are. Choose another in settings.")
+            }
+            if isKeyRefusal(code, reply) {
                 return t("API Key 无效（HTTP 400），请在设置里检查。", "The API key is invalid (HTTP 400). Check settings.")
             }
             switch code {

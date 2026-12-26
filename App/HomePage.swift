@@ -2,7 +2,7 @@ import PinyinCore
 import SwiftUI
 
 /// Where the home page leads.
-enum Route: Hashable { case ai, apiKey, fuzzy, phrases, typing, about, appIcon, performance, practice, paste }
+enum Route: Hashable { case ai, fuzzy, phrases, typing, about, appIcon, performance, practice, paste, connect }
 
 /// Everything used often on one page: the languages, the layout and a tile for each feature, with
 /// a field to try the keyboard always at hand. What is set once is a level down.
@@ -16,6 +16,7 @@ struct HomePage: View {
     @State private var focusTry = 0
     /// Opened once, the offer to try reading a foreign message is not made again.
     @AppStorage("practiceOffered") private var practiceOffered = false
+    @AppStorage(Store.connectStepKey) private var connectStep = ConnectAIPage.Step.choose
     @AppStorage("pasteOffered") private var pasteOffered = false
 
     var body: some View {
@@ -43,7 +44,6 @@ struct HomePage: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .ai: AIServicePage()
-                case .apiKey: ApiKeyPage()
                 case .fuzzy: FuzzyPage()
                 case .phrases: PhrasesPage()
                 case .typing: TypingPage()
@@ -51,16 +51,17 @@ struct HomePage: View {
                 case .appIcon: AppIconPage()
                 case .performance: PerfView()
                 case .practice: PracticePage().onAppear { practiceOffered = true }
+                case .connect: ConnectAIPage()
                 case .paste: PastePage().onAppear { pasteOffered = true }
                 }
             }
             .onChange(of: store.translate) { _ in selectionTick() }
             .onChange(of: store.reading) { _ in selectionTick() }
-            .alert("请先配置 API", isPresented: $askingForKey) {
+            .alert("先连接 AI 服务", isPresented: $askingForKey) {
                 Button("稍后", role: .cancel) {}
-                Button("去配置") { path = [.ai, .apiKey] }
+                Button("去连接") { path = [.connect] }
             } message: {
-                Text("翻译使用你自己的 AI 服务，填好 API Key 后就能选择语言。")
+                Text("翻译使用你自己的 AI 服务，连接后就能选择语言。")
             }
         }
     }
@@ -79,8 +80,14 @@ struct HomePage: View {
             }
             .buttonStyle(.plain)
         } else if !store.aiConfigured {
-            Button { path = [.ai, .apiKey] } label: {
-                notice("还没配置 API Key", "翻译要连接 AI 服务", action: "去配置")
+            Button { path = [.connect] } label: {
+                notice("还没连接 AI 服务", "连接后才能翻译和润色，只要三步", action: "去连接")
+            }
+            .buttonStyle(.plain)
+        } else if connectStep == .paste, store.kind != .openAICompatible {
+            // The key is kept but has not translated yet: no credit, or no connection.
+            Button { path = [.connect] } label: {
+                notice("AI 服务还没连好", "Key 已保存，还没试成功", action: "继续")
             }
             .buttonStyle(.plain)
         } else if store.pasteAsks, !pasteOffered {

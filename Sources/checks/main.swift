@@ -215,6 +215,37 @@ func aiChecks() async {
     check("links not offered", !AIClient.isWorthReading("https://a.com/1", target: TranslateLanguage.all[1]))
 }
 
+func pastedKeyChecks() {
+    // Made up, and put together here so that no scanner takes them for real keys.
+    let deepSeek = "sk-" + String(repeating: "0123456789abcdef", count: 2)
+    let google = "AIza" + "Sy0123456789_abcdefghijklmnopqrstu"
+    for (name, text, expected) in [
+        ("a plain key", deepSeek, PastedKey.key(deepSeek)),
+        ("space and hidden characters around it", " \u{200B}\(deepSeek)\n", .key(deepSeek)),
+        ("a label before it", "API Key：\(google)", .key(google)),
+        ("quotes around it", "\"\(deepSeek)\"", .key(deepSeek)),
+        ("Google's newer form", "AQ.Ab0123456789-_abcdefghij", .key("AQ.Ab0123456789-_abcdefghij")),
+        ("the shortened form on the page", "sk-01234***********cdef", .incomplete),
+        ("dots in the middle", "AIza...rstu", .incomplete),
+        ("only its start", "sk-0123", .incomplete),
+        ("a chat message", "Are you free this weekend?", .notAKey),
+        ("a link", "https://platform.deepseek.com/api_keys", .notAKey),
+        ("nothing", "", .notAKey),
+        ("a word that only ends like one", "task-0123456789abcdef01", .notAKey),
+    ] {
+        let got = PastedKey(text)
+        check("pasted key: \(name)", got == expected, got)
+    }
+    check("whose key", PastedKey.provider(of: deepSeek) == .deepSeek && PastedKey.provider(of: google) == .gemini)
+    let region = AIError.http(400, "{\"message\":\"User location is not supported for the API use.\",\"status\":\"FAILED_PRECONDITION\"}")
+    let problems: [(AIError, AIProblem)] = [
+        (region, .region), (.http(401, ""), .key), (.http(400, "Please pass a valid API key"), .key),
+        (.http(402, ""), .credit), (.offline, .network), (.timedOut, .network), (.http(503, ""), .other), (.http(400, "model"), .other),
+    ]
+    for (error, problem) in problems { check("problem \(problem)", AIProblem(error) == problem, error) }
+    check("the region is named", AIClient.message(for: region, chinese: true).contains("地区"))
+}
+
 /// Everyday words come up for their initials, without pushing out common or trade words.
 func everydayWordChecks(_ args: [String]) {
     guard args.count > 2, let dict = MappedDictionary(path: args[1]), let model = LanguageModel(path: args[2]) else { return }
@@ -2231,6 +2262,7 @@ if ProcessInfo.processInfo.environment["ZN_FUZZY_ONLY"] == "1" {
     shiftStateChecks()
     touchLearningChecks()
     await aiChecks()
+    pastedKeyChecks()
     everydayWordChecks(arguments)
     markedTextChecks(arguments)
     learningChecks(arguments)

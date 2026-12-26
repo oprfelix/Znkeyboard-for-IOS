@@ -188,10 +188,25 @@ final class Store: ObservableObject {
         do {
             _ = try await AIClient().check("hello", with: SharedSettings.provider)
             status = (true, "连接成功")
+            UserDefaults.standard.removeObject(forKey: Store.connectStepKey)
             return true
         } catch {
             status = (false, AIClient.message(for: error, chinese: true))
             return false
+        }
+    }
+
+    /// Where the guide to an AI service was left, 0 when it isn't under way.
+    static let connectStepKey = "connectAIStep"
+
+    /// Translates [text] with [key], which is saved only by whoever asked.
+    func tryKey(_ key: String, on text: String) async -> Result<String, Error> {
+        var provider = SharedSettings.provider
+        provider.apiKey = key
+        do {
+            return .success(try await AIClient().translate(text, to: TranslateLanguage.all[0], with: provider))
+        } catch {
+            return .failure(error)
         }
     }
 
@@ -267,7 +282,7 @@ struct AIServicePage: View {
                             .autocorrectionDisabled()
                     }
                 }
-                NavigationLink(value: Route.apiKey) {
+                NavigationLink { ApiKeyPage() } label: {
                     HStack {
                         Label("API Key", systemImage: "key.fill").labelStyle(.tile)
                         Spacer()
@@ -347,6 +362,9 @@ struct ApiKeyPage: View {
                         Link(guide.title + " ↗", destination: guide.url)
                     }
                 }
+            }
+            if store.apiKey.isEmpty, store.kind != .openAICompatible {
+                Section { NavigationLink { ConnectAIPage() } label: { Label("一步步教我", systemImage: "list.number").labelStyle(.tile) } }
             }
             Section {
                 Button {
@@ -740,63 +758,6 @@ struct AppIconPage: View {
                 failed = error != nil
             }
         }
-    }
-}
-
-// MARK: Connecting the AI service
-
-/// A provider, a key, and a test that ends the page.
-struct ConnectAIPage: View {
-    @EnvironmentObject private var store: Store
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        List {
-            Section {
-                Picker("服务商", selection: $store.kind) {
-                    Text("DeepSeek").tag(AIProviderKind.deepSeek)
-                    Text("Google").tag(AIProviderKind.gemini)
-                }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-            }
-            Section {
-                KeyField(key: $store.apiKey)
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("API Key 是一串密钥，相当于你在 AI 服务商那里的账号凭证。注册后在网站上点「创建」，复制下来粘贴到这里。")
-                    if let guide = Store.keyGuide(store.kind) {
-                        HStack(spacing: 4) {
-                            Text("还没有 Key？")
-                            Link(guide.title + " ↗", destination: guide.url)
-                        }
-                    }
-                }
-            }
-            Section {
-                Button {
-                    Task { if await store.test() { dismiss() } }
-                } label: {
-                    HStack {
-                        Text(store.testing ? "正在测试…" : "测试并完成").font(.body.weight(.semibold))
-                        Spacer()
-                        if store.testing { ProgressView() }
-                    }
-                }
-                .disabled(store.testing || store.apiKey.isEmpty)
-                Button("跳过，先只用打字") { dismiss() }.foregroundStyle(.secondary)
-            } footer: {
-                if let status = store.status, !status.ok {
-                    Label(status.text, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
-                }
-            }
-        }
-        .pageBackground()
-        .navigationTitle("连接 AI 服务")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .onAppear { if store.kind == .openAICompatible { store.kind = .deepSeek } }
     }
 }
 

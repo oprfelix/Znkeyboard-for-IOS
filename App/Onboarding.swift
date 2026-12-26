@@ -153,6 +153,7 @@ private struct SwitchPage: View {
 /// Typing works. The AI service is an offer, and once it is connected, so is a try of it.
 private struct ReadyPage: View {
     @EnvironmentObject private var store: Store
+    @AppStorage(Store.connectStepKey) private var connectStep = ConnectAIPage.Step.choose
     let done: () -> Void
 
     var body: some View {
@@ -160,7 +161,7 @@ private struct ReadyPage: View {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.green)
                 .accessibilityHidden(true)
             Text("在微信等 App 里打字时，按住 \(Image(systemName: "globe")) 就能切到 ZnKeyboard。").font(.title3)
-            if !store.aiConfigured {
+            if !store.aiConfigured || (connectStep == .paste && store.kind != .openAICompatible) {
                 NavigationLink { ConnectAIPage() } label: {
                     GuideOffer("连接 AI 服务", "可选。要用翻译和润色时再连接也行。")
                 }
@@ -300,7 +301,7 @@ struct PastePage: View {
 // MARK: Pieces
 
 /// A page of the guide: where the user is, one title, what to do, and the actions at the bottom.
-private struct GuidePage<Content: View, Actions: View>: View {
+struct GuidePage<Content: View, Actions: View>: View {
     let step: String?
     let title: String
     @ViewBuilder let content: Content
@@ -327,7 +328,7 @@ private struct GuidePage<Content: View, Actions: View>: View {
     }
 }
 
-private struct GuideButton: View {
+struct GuideButton: View {
     let title: String
     let action: () -> Void
 
@@ -363,7 +364,7 @@ private struct GuideOffer: View {
     }
 }
 
-private struct GuideLater: View {
+struct GuideLater: View {
     var title = "以后再说"
     let action: () -> Void
 
@@ -373,7 +374,7 @@ private struct GuideLater: View {
     }
 }
 
-private struct GuideHint: View {
+struct GuideHint: View {
     let text: String
     init(_ text: String) { self.text = text }
 
