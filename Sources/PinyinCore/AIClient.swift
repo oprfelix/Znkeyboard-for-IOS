@@ -297,6 +297,15 @@ public final class AIClient {
         (code == 400 || code == 403) && reply.lowercased().contains("location is not supported")
     }
 
+    /// Whether the same request may well work a moment later, with nothing changed.
+    public static func isWorthRetrying(_ error: Error) -> Bool {
+        switch error as? AIError {
+        case .timedOut, .offline, .empty, .invalidReply: return true
+        case let .http(code, _): return code == 408 || code == 429 || (500...599).contains(code)
+        default: return false
+        }
+    }
+
     /// What went wrong in words; never the server's raw reply.
     public static func message(for error: Error, chinese: Bool) -> String {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
@@ -319,9 +328,10 @@ public final class AIClient {
             switch code {
             case 400: return t("请求被拒绝（HTTP 400），请检查模型名称。", "The request was rejected (HTTP 400). Check the model name.")
             case 401, 403: return t("API Key 无效或没有权限（HTTP \(code)），请在设置里检查。", "The API key is invalid or lacks access (HTTP \(code)). Check settings.")
-            case 402: return t("额度已用完（HTTP 402），请检查账户余额。", "Out of credit (HTTP 402). Check your account.")
+            case 402: return t("AI 账户余额不足（HTTP 402），请充值后再试。", "Your AI account is out of credit (HTTP 402). Top it up and try again.")
             case 404: return t("找不到这个模型或接口地址（HTTP 404），请在设置里检查。", "Model or API address not found (HTTP 404). Check settings.")
-            case 429, 500...599: return t("AI 服务商暂时繁忙（HTTP \(code)），自动重试后仍未成功，请稍后再试。", "The AI provider is busy (HTTP \(code)) and still didn't answer after a few tries. Try again shortly.")
+            case 429: return t("请求太频繁，或免费额度已用完（HTTP 429）。请稍后再试，或检查账户额度。", "Too many requests, or the free quota is used up (HTTP 429). Try again later, or check your account.")
+            case 500...599: return t("AI 服务商暂时繁忙（HTTP \(code)），自动重试后仍未成功，请稍后再试。", "The AI provider is busy (HTTP \(code)) and still didn't answer after a few tries. Try again shortly.")
             default: return t("AI 请求失败（HTTP \(code)）。", "The AI request failed (HTTP \(code)).")
             }
         default: return t("AI 请求失败，请稍后再试。", "The AI request failed. Try again later.")

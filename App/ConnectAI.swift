@@ -129,6 +129,7 @@ struct ConnectAIPage: View {
                     note("网页可能是英文：Create API key。列表里已经有一个 Key，就不用再创建。")
                     line("3. 点「复制」")
                     KeyRowPicture(key: "••••••••")
+                    note("用免费额度时，Google 可能用你发送的内容改进产品，也可能由人工查看。请不要翻译敏感内容。")
                         .padding(.top, 6)
                 } else {
                     line("1. 用手机号、微信或 Apple 账号登录")

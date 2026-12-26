@@ -243,6 +243,10 @@ func pastedKeyChecks() {
         (.http(402, ""), .credit), (.offline, .network), (.timedOut, .network), (.http(503, ""), .other), (.http(400, "model"), .other),
     ]
     for (error, problem) in problems { check("problem \(problem)", AIProblem(error) == problem, error) }
+    check("worth another try", [.offline, .timedOut, .http(429, ""), .http(503, "")].allSatisfy { AIClient.isWorthRetrying($0 as AIError) } &&
+        [region, .http(401, ""), .http(402, ""), .tooLong, .refused, .notConfigured].allSatisfy { !AIClient.isWorthRetrying($0 as AIError) })
+    check("429 names the free quota", AIClient.message(for: AIError.http(429, ""), chinese: true).contains("免费额度"))
+    check("402 names the balance", AIClient.message(for: AIError.http(402, ""), chinese: true).contains("余额"))
     check("the region is named", AIClient.message(for: region, chinese: true).contains("地区"))
 }
 

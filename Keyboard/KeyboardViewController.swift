@@ -13,6 +13,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
     private var choosingLanguage = false
     private let typing = AdaptiveTyping()
     private var afterConsent: (() -> Void)?
+    /// What the card's button does when it isn't consent or 替换: try again, or bring the original back.
+    private var cardStep: (() -> Void)?
+    /// Takes the offer to bring the original back away again.
+    private var restoreExpiry: DispatchWorkItem?
     private let bar = CandidateBarView()
     private var session: KeyboardSession?
     private var heightConstraint: NSLayoutConstraint?
@@ -640,6 +644,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
     }
 
     private func typed(_ text: String, _ tap: [Float]?, _ sample: TypingLearner.Sample?) {
+        if restoreExpiry != nil { closeCard() }
         guard let session else { return }
         session.beginInputTiming()
         defer { session.endInputTiming() }
@@ -722,6 +727,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
     }
 
     private func pressed(_ key: KeyboardKeysView.Key) {
+        if restoreExpiry != nil { closeCard() }
         guard let session else { return }
         session.beginInputTiming()
         defer { session.endInputTiming() }
@@ -875,6 +881,11 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
     }
 
     private func cardAction() {
+        if let step = cardStep {
+            cardStep = nil
+            step()
+            return
+        }
         guard let retry = afterConsent else {
             applyReplacement()
             return
@@ -882,6 +893,13 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         SharedSettings.grantAIConsent()
         closeCard()
         retry()
+    }
+
+    /// The button's step belongs to the card it came with.
+    private func dropCardStep() {
+        cardStep = nil
+        restoreExpiry?.cancel()
+        restoreExpiry = nil
     }
 
     /// Nothing goes to an AI service before the user has said yes to that service.
@@ -896,6 +914,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         }
         guard SharedSettings.hasAIConsent else {
             replacement = nil
+            dropCardStep()
             afterConsent = retry
             card.showResult(
                 title: "发送前请确认",
@@ -910,6 +929,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
 
     private func showCardMessage(_ message: String) {
         replacement = nil
+        dropCardStep()
         card.showResult(title: "ZnKeyboard", body: message, actionTitle: nil)
         showCard()
     }
@@ -943,6 +963,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
 
     private func closeCard() {
         afterConsent = nil
+        dropCardStep()
         request?.cancel()
         replacement = nil
         card.isHidden = true
@@ -1038,6 +1059,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
     private func run(title: String, keepsResult: Bool, tip: String? = nil, flowing: String? = nil, unchanged: String? = nil, done: (() -> Void)? = nil,
                      _ work: @escaping () async throws -> String) {
         request?.cancel()
+        dropCardStep()
+        let source = replacement
         card.showWorking(title: title, flowing: flowing)
         showCard()
         request = Task { @MainActor [weak self] in
@@ -1055,7 +1078,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.replacement = nil
-                self.card.showResult(title: title, body: AIClient.message(for: error, chinese: true), actionTitle: nil)
+                let again = AIClient.isWorthRetrying(error)
+                if again {
+                    self.cardStep = { [weak self] in
+                        self?.replacement = source
+                        self?.run(title: title, keepsResult: keepsResult, tip: tip, flowing: flowing, unchanged: unchanged, done: done, work)
+                    }
+                }
+                self.card.showResult(title: title, body: AIClient.message(for: error, chinese: true), actionTitle: again ? "重试" : nil)
                 self.showCard()
             }
         }
@@ -1083,6 +1113,35 @@ final class KeyboardViewController: UIInputViewController, TextTarget, MarkableF
         proxy.insertText(replacement.text)
         expectedBefore = proxy.documentContextBeforeInput
         // What followed the old text says nothing about the new one.
+        typing.learner.onContextChanged(expectedBefore)
+        session?.fieldChanged()
+        closeCard()
+        offerOriginal(replacement.original, insteadOf: replacement.text)
+    }
+
+    /// For a few seconds, or until a key is pressed, the text just replaced can come back.
+    private func offerOriginal(_ original: String, insteadOf text: String) {
+        cardStep = { [weak self] in self?.restore(original, insteadOf: text) }
+        card.showResult(title: "✓ 已替换", body: "不满意可以换回原来的文字。", actionTitle: "恢复原文")
+        showCard()
+        let expiry = DispatchWorkItem { [weak self] in self?.closeCard() }
+        restoreExpiry = expiry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: expiry)
+    }
+
+    private func restore(_ original: String, insteadOf text: String) {
+        let proxy = textDocumentProxy
+        let before = proxy.documentContextBeforeInput ?? ""
+        // The caret must still be right after the new text. A long one may be shown only in part.
+        let inPlace = before.hasSuffix(text)
+            || before.count >= 20 && text.hasSuffix(before) && (proxy.documentContextAfterInput ?? "").isEmpty
+        guard inPlace else {
+            showCardMessage("文字已经改动，不能恢复原文。")
+            return
+        }
+        for _ in 0..<text.count { proxy.deleteBackward() }
+        proxy.insertText(original)
+        expectedBefore = proxy.documentContextBeforeInput
         typing.learner.onContextChanged(expectedBefore)
         session?.fieldChanged()
         closeCard()
