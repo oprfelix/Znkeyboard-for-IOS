@@ -26,7 +26,7 @@ public enum AIProviderKind: String, CaseIterable {
         switch self {
         case .deepSeek: return ["deepseek-flash"]
         // 2.5 models are open only to accounts that used them before; a new key gets an error.
-        case .gemini: return ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+        case .gemini: return ["gemini-3.5-flash-lite", "gemini-helium"]
         case .openAICompatible: return []
         }
     }
@@ -224,13 +224,16 @@ public final class AIClient {
                 ],
             ],
         ] : ["type": "json_object"]
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
+        var body: [String: Any] = [
             "model": provider.model,
             "messages": [["role": "system", "content": system], ["role": "user", "content": text]],
             "temperature": 0.4,
             "max_tokens": Self.maxTokens(for: text),
             "response_format": format,
-        ] as [String: Any])
+        ]
+        // Helium thinks hard unless told otherwise: slower, dearer, and it can use up max_tokens.
+        if provider.model == "gemini-helium" { body["reasoning_effort"] = "minimal" }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data, response: URLResponse
         do {
             (data, response) = try await session.data(for: request)

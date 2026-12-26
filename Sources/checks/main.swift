@@ -178,6 +178,12 @@ func aiChecks() async {
     _ = try? await client.read("你好吗", in: TranslateLanguage.all[1], with: provider)
     let read = ((StubProtocol.bodies.last?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
     check("Chinese reads as English", read.contains("English"), read.prefix(80))
+    check("others are left to their own thinking", StubProtocol.bodies.last?["reasoning_effort"] == nil)
+    StubProtocol.replies = [(200, reply("Hi"))]
+    _ = try? await client.check("x", with: AIProvider(baseURL: "https://api.example.com", model: "gemini-helium", apiKey: "k"))
+    check("Helium thinks as little as it can", StubProtocol.bodies.last?["reasoning_effort"] as? String == "minimal")
+    check("Google's models", AIProviderKind.gemini.models == ["gemini-3.5-flash-lite", "gemini-helium"] &&
+        AIProviderKind.gemini.models.first == AIProviderKind.gemini.defaultModel)
     StubProtocol.replies = [(503, "busy"), (503, "busy"), (200, reply("Done"))]
     let retried = try? await client.check("x", with: provider)
     check("busy provider is tried again", retried == "Done", retried as Any)

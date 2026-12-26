@@ -296,7 +296,16 @@ struct AIServicePage: View {
             }
         } else {
             choiceRow("模型", "cpu", value: store.model, selection: $store.model,
-                      options: store.modelChoices.map { ($0, $0) })
+                      options: store.modelChoices.map { ($0, Self.modelLabel($0)) })
+        }
+    }
+
+    /// What sets the two Google models apart, said in the menu.
+    private static func modelLabel(_ model: String) -> String {
+        switch model {
+        case "gemini-3.5-flash-lite": return model + "（推荐，快且便宜）"
+        case "gemini-helium": return model + "（更强，费用更高）"
+        default: return model
         }
     }
 
